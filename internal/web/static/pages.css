@@ -228,15 +228,15 @@
 }
 
 .long-range-chart rect.bar-up {
-  fill: var(--success);
+  fill: var(--bar-up);
 }
 
 .long-range-chart rect.bar-mixed {
-  fill: var(--warning);
+  fill: var(--bar-mixed);
 }
 
 .long-range-chart rect.bar-down {
-  fill: var(--danger);
+  fill: var(--bar-down);
 }
 
 .long-range-chart rect.bar-empty {
