@@ -132,7 +132,11 @@ func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
-	if _, ok := s.authFromRequest(r); ok {
+	if _, ok, err := s.authFromRequest(r); err != nil {
+		s.log.Error("load authenticated session on login page", "error", err)
+		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
+		return
+	} else if ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}

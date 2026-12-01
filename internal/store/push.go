@@ -84,8 +84,18 @@ func (s *Store) ReplacePushToken(ctx context.Context, monitorID int64, tokenHash
 	return nil
 }
 
-func (s *Store) RecordHeartbeat(ctx context.Context, monitorID int64, now time.Time) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE push_tokens SET last_heartbeat_ms = ? WHERE monitor_id = ?", now.UTC().UnixMilli(), monitorID)
+func (s *Store) RecordHeartbeatByTokenHash(ctx context.Context, tokenHash string, now time.Time) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE push_tokens
+		SET last_heartbeat_ms = ?
+		WHERE token_hash = ?
+		  AND EXISTS (
+			SELECT 1 FROM monitors
+			WHERE monitors.id = push_tokens.monitor_id
+			  AND monitors.type = 'push'
+			  AND monitors.enabled = 1
+		  )
+	`, now.UTC().UnixMilli(), tokenHash)
 	if err != nil {
 		return fmt.Errorf("record heartbeat: %w", err)
 	}

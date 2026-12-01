@@ -159,6 +159,7 @@ type Check struct {
 	ErrorMessage    string
 	MetaJSON        string
 	CertFingerprint string
+	Certificate     *CertificateInfo
 }
 
 type CheckSummary struct {

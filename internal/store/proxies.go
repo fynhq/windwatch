@@ -91,7 +91,13 @@ func (s *Store) UpdateProxy(ctx context.Context, proxy model.Proxy, now time.Tim
 	if err := proxy.Validate(); err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin proxy update: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
 		UPDATE proxies
 		SET name = ?, type = ?, address = ?, username = ?, password_enc = ?, updated_at_ms = ?
 		WHERE id = ?
@@ -112,11 +118,26 @@ func (s *Store) UpdateProxy(ctx context.Context, proxy model.Proxy, now time.Tim
 	if affected == 0 {
 		return ErrNotFound
 	}
+	if err := bumpMonitorsForProxy(ctx, tx, proxy.ID, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit proxy update: %w", err)
+	}
 	return nil
 }
 
 func (s *Store) DeleteProxy(ctx context.Context, id int64) error {
-	result, err := s.db.ExecContext(ctx, "DELETE FROM proxies WHERE id = ?", id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin proxy delete: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := bumpMonitorsForProxy(ctx, tx, id, time.Now().UTC()); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM proxies WHERE id = ?", id)
 	if err != nil {
 		return fmt.Errorf("delete proxy: %w", err)
 	}
@@ -126,6 +147,20 @@ func (s *Store) DeleteProxy(ctx context.Context, id int64) error {
 	}
 	if affected == 0 {
 		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit proxy delete: %w", err)
+	}
+	return nil
+}
+
+func bumpMonitorsForProxy(ctx context.Context, tx *sql.Tx, proxyID int64, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE monitors
+		SET config_revision = config_revision + 1, updated_at_ms = ?
+		WHERE proxy_id = ?
+	`, now.UTC().UnixMilli(), proxyID); err != nil {
+		return fmt.Errorf("bump monitors for proxy %d: %w", proxyID, err)
 	}
 	return nil
 }

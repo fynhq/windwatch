@@ -284,10 +284,10 @@ func TestUptimeStatsForMonitorsCombined(t *testing.T) {
 func TestUnreferencedCertificateCleanup(t *testing.T) {
 	st := newStoreTest(t)
 	now := time.Now().UTC()
-	if err := st.UpsertCertificate(t.Context(), model.CertificateInfo{
+	if err := upsertCertificate(t.Context(), st.db, model.CertificateInfo{
 		Fingerprint: "cert-fp", Subject: "CN=example", Issuer: "CA", NotAfter: now.Add(30 * 24 * time.Hour),
-	}); err != nil {
-		t.Fatalf("UpsertCertificate: %v", err)
+	}, now); err != nil {
+		t.Fatalf("upsertCertificate: %v", err)
 	}
 	if err := st.DeleteUnreferencedCertificates(t.Context(), now.Add(time.Hour)); err != nil {
 		t.Fatalf("DeleteUnreferencedCertificates: %v", err)

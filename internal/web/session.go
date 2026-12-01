@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/fynhq/windwatch/internal/model"
 	"github.com/fynhq/windwatch/internal/secret"
+	"github.com/fynhq/windwatch/internal/store"
 )
 
 const (
@@ -136,16 +138,19 @@ func authFromContext(r *http.Request) (model.AuthInfo, bool) {
 	return auth, ok
 }
 
-func (s *Server) authFromRequest(r *http.Request) (model.AuthInfo, bool) {
+func (s *Server) authFromRequest(r *http.Request) (model.AuthInfo, bool, error) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil || cookie.Value == "" {
-		return model.AuthInfo{}, false
+		return model.AuthInfo{}, false, nil
 	}
 	auth, err := s.store.SessionByTokenHash(r.Context(), secret.HashToken(cookie.Value), s.now())
-	if err != nil {
-		return model.AuthInfo{}, false
+	if errors.Is(err, store.ErrNotFound) {
+		return model.AuthInfo{}, false, nil
 	}
-	return auth, true
+	if err != nil {
+		return model.AuthInfo{}, false, err
+	}
+	return auth, true, nil
 }
 
 func (s *Server) requireAuth(next func(http.ResponseWriter, *http.Request, model.AuthInfo)) http.HandlerFunc {
@@ -159,7 +164,12 @@ func (s *Server) requireAuth(next func(http.ResponseWriter, *http.Request, model
 			http.Redirect(w, r, "/setup", http.StatusSeeOther)
 			return
 		}
-		auth, ok := s.authFromRequest(r)
+		auth, ok, err := s.authFromRequest(r)
+		if err != nil {
+			s.log.Error("load authenticated session", "path", requestLogPath(r), "error", err)
+			s.renderError(w, r, http.StatusInternalServerError, "error.internal")
+			return
+		}
 		if !ok {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return

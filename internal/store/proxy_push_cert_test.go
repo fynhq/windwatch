@@ -50,6 +50,87 @@ func TestProxyCRUD(t *testing.T) {
 	}
 }
 
+func TestProxyChangesInvalidateMonitorResults(t *testing.T) {
+	st := newStoreTest(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	proxyID, err := st.CreateProxy(t.Context(), model.Proxy{
+		Name: "egress", Type: model.ProxyHTTP, Address: "127.0.0.1:7890",
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	monitor := testHTTPMonitor("https://example.com")
+	monitor.ProxyID = &proxyID
+	id, err := st.CreateMonitor(t.Context(), monitor, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	before, err := st.MonitorConfigByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("MonitorConfigByID: %v", err)
+	}
+	stored, err := st.ProxyByID(t.Context(), proxyID)
+	if err != nil {
+		t.Fatalf("ProxyByID: %v", err)
+	}
+	stored.Address = "127.0.0.1:7891"
+	if err := st.UpdateProxy(t.Context(), stored, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UpdateProxy: %v", err)
+	}
+	updated, err := st.MonitorConfigByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("MonitorConfigByID after update: %v", err)
+	}
+	if updated.ConfigRevision != before.ConfigRevision+1 {
+		t.Fatalf("revision after proxy update = %d, want %d", updated.ConfigRevision, before.ConfigRevision+1)
+	}
+	if err := st.DeleteProxy(t.Context(), proxyID); err != nil {
+		t.Fatalf("DeleteProxy: %v", err)
+	}
+	deleted, err := st.MonitorConfigByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("MonitorConfigByID after delete: %v", err)
+	}
+	if deleted.ConfigRevision != updated.ConfigRevision+1 || deleted.ProxyID != nil {
+		t.Fatalf("monitor after proxy delete = %+v", deleted)
+	}
+}
+
+func TestPushHeartbeatRequiresCurrentTokenAndEnabledMonitor(t *testing.T) {
+	st := newStoreTest(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	id, err := st.CreateMonitorWithPushToken(t.Context(), model.Monitor{
+		Name: "Push auth", Type: model.MonitorTypePush,
+		Interval: time.Minute, Timeout: 5 * time.Second,
+		FailThreshold: 1, RecoverThreshold: 1, Enabled: true,
+	}, now, "old-hash", "old-enc")
+	if err != nil {
+		t.Fatalf("CreateMonitorWithPushToken: %v", err)
+	}
+	if err := st.ReplacePushToken(t.Context(), id, "new-hash", "new-enc", now.Add(time.Minute)); err != nil {
+		t.Fatalf("ReplacePushToken: %v", err)
+	}
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "old-hash", now.Add(2*time.Minute)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old token heartbeat error = %v, want ErrNotFound", err)
+	}
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "new-hash", now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("new token heartbeat: %v", err)
+	}
+	if err := st.SetMonitorEnabledWithReset(t.Context(), id, false, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("SetMonitorEnabledWithReset: %v", err)
+	}
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "new-hash", now.Add(4*time.Minute)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("paused monitor heartbeat error = %v, want ErrNotFound", err)
+	}
+	token, err := st.PushTokenByMonitorID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("PushTokenByMonitorID: %v", err)
+	}
+	if !token.LastHeartbeat.Equal(now.Add(2 * time.Minute)) {
+		t.Fatalf("heartbeat after paused update = %s, want %s", token.LastHeartbeat, now.Add(2*time.Minute))
+	}
+}
+
 func TestPushTokenAndHeartbeat(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
@@ -75,7 +156,7 @@ func TestPushTokenAndHeartbeat(t *testing.T) {
 		t.Fatalf("PushTokenByHash=%+v err=%v", token, err)
 	}
 	heartbeatAt := now.Add(10 * time.Minute)
-	if err := st.RecordHeartbeat(ctx, id, heartbeatAt); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(ctx, "token-hash", heartbeatAt); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	token, err = st.PushTokenByMonitorID(ctx, id)
@@ -101,7 +182,7 @@ func TestReplacePushTokenResetsHeartbeatAndState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
-	if err := st.RecordHeartbeat(t.Context(), id, now.Add(time.Minute)); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "old-hash", now.Add(time.Minute)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	downAt := now.Add(2 * time.Minute)
@@ -165,9 +246,6 @@ func TestCertificateInfo(t *testing.T) {
 		NotBefore:   now,
 		NotAfter:    now.Add(90 * 24 * time.Hour),
 	}
-	if err := st.UpsertCertificate(ctx, cert); err != nil {
-		t.Fatalf("UpsertCertificate: %v", err)
-	}
 	if err := st.RecordCheck(ctx, model.Check{
 		MonitorID:       id,
 		CheckedAt:       now,
@@ -175,6 +253,7 @@ func TestCertificateInfo(t *testing.T) {
 		Latency:         time.Millisecond,
 		MetaJSON:        "{}",
 		CertFingerprint: "fp",
+		Certificate:     &cert,
 	}, model.MonitorState{
 		Status:      model.StatusUp,
 		StatusSince: now,

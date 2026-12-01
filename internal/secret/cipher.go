@@ -63,7 +63,22 @@ func LoadOrCreateKey(path string) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("install secret key atomically: %w", err)
 	}
+	if err := os.Remove(tempName); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("remove temporary secret key: %w", err)
+	}
+	if err := syncDirectory(dir); err != nil {
+		return nil, fmt.Errorf("sync secret key directory: %w", err)
+	}
 	return key, nil
+}
+
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func readSecretKey(path string) ([]byte, error) {

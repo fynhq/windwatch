@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fynhq/windwatch/internal/model"
 	"github.com/fynhq/windwatch/internal/secret"
 	"github.com/fynhq/windwatch/internal/store"
 )
@@ -109,29 +108,15 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash := secret.HashToken(token)
-	pushToken, err := s.store.PushTokenByHash(r.Context(), hash)
-	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	monitor, err := s.store.MonitorConfigByID(r.Context(), pushToken.MonitorID)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (monitor.Type != model.MonitorTypePush || !monitor.Enabled)) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
 	if !s.pushLimiter.allow(hash, now) {
 		http.Error(w, "too many heartbeats", http.StatusTooManyRequests)
 		return
 	}
-	if err := s.store.RecordHeartbeat(r.Context(), monitor.ID, now.UTC()); err != nil {
+	if err := s.store.RecordHeartbeatByTokenHash(r.Context(), hash, now.UTC()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

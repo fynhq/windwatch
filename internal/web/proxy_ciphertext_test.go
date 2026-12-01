@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -51,6 +52,55 @@ func TestProxyFormRejectsForeignCiphertext(t *testing.T) {
 	proxies, err := st.ListProxies(t.Context())
 	if err != nil || len(proxies) != 0 {
 		t.Fatalf("foreign ciphertext persisted: proxies=%+v err=%v", proxies, err)
+	}
+}
+
+func TestProxyEndpointChangeRequiresNewPassword(t *testing.T) {
+	_, st, testServer := newWebTestServer(t)
+	client, csrf := setupAdminSession(t, testServer)
+	response, err := client.PostForm(testServer.URL+"/settings/proxies", url.Values{
+		"csrf_token": {csrf},
+		"name":       {"Endpoint change"},
+		"type":       {"http"},
+		"address":    {"127.0.0.1:9"},
+		"password":   {"secret"},
+	})
+	if err != nil {
+		t.Fatalf("POST proxy create: %v", err)
+	}
+	_ = readResponseBody(t, response)
+	proxies, err := st.ListProxies(t.Context())
+	if err != nil || len(proxies) != 1 {
+		t.Fatalf("proxies=%+v err=%v", proxies, err)
+	}
+	stored := proxies[0]
+	for _, values := range []url.Values{
+		{
+			"csrf_token": {csrf},
+			"name":       {"Endpoint change"},
+			"type":       {"http"},
+			"address":    {"127.0.0.1:10"},
+		},
+		{
+			"csrf_token":          {csrf},
+			"name":                {"Endpoint change"},
+			"type":                {"http"},
+			"address":             {"127.0.0.1:10"},
+			"password_ciphertext": {stored.PasswordEnc},
+		},
+	} {
+		response, err = client.PostForm(fmt.Sprintf("%s/settings/proxies/%d", testServer.URL, stored.ID), values)
+		if err != nil {
+			t.Fatalf("POST changed endpoint: %v", err)
+		}
+		body := readResponseBody(t, response)
+		if response.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Re-enter the proxy password") {
+			t.Fatalf("changed endpoint status=%d body=%s", response.StatusCode, body)
+		}
+	}
+	after, err := st.ProxyByID(t.Context(), stored.ID)
+	if err != nil || after.Address != "127.0.0.1:9" || after.PasswordEnc != stored.PasswordEnc {
+		t.Fatalf("proxy changed after rejected update: %+v err=%v", after, err)
 	}
 }
 

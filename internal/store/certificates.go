@@ -11,7 +11,7 @@ import (
 	"github.com/fynhq/windwatch/internal/model"
 )
 
-func (s *Store) UpsertCertificate(ctx context.Context, info model.CertificateInfo) error {
+func upsertCertificate(ctx context.Context, exec execer, info model.CertificateInfo, now time.Time) error {
 	if info.Fingerprint == "" {
 		return nil
 	}
@@ -27,13 +27,13 @@ func (s *Store) UpsertCertificate(ctx context.Context, info model.CertificateInf
 	if !info.NotAfter.IsZero() {
 		notAfter = info.NotAfter.UTC().UnixMilli()
 	}
-	_, err = s.db.ExecContext(ctx, `
+	_, err = exec.ExecContext(ctx, `
 		INSERT INTO cert_info (fingerprint, subject, issuer, sans_json, not_before_ms, not_after_ms, updated_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(fingerprint) DO NOTHING
 	`,
 		info.Fingerprint, info.Subject, info.Issuer, string(sans),
-		notBefore, notAfter, time.Now().UTC().UnixMilli(),
+		notBefore, notAfter, now.UTC().UnixMilli(),
 	)
 	if err != nil {
 		return fmt.Errorf("upsert certificate: %w", err)

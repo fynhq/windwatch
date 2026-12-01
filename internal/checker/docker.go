@@ -270,7 +270,7 @@ func (d *dockerChecker) getJSON(ctx context.Context, path string, output any) (i
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, response.Body)
+		_, _ = io.CopyN(io.Discard, response.Body, 64<<10)
 		return response.StatusCode, nil
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(output); err != nil {
