@@ -1,0 +1,20 @@
+{{define "content" -}}
+{{with .Data}}
+{{if eq $.Page "login"}}{{template "content-login" .}}
+{{else if eq $.Page "setup"}}{{template "content-setup" .}}
+{{else if eq $.Page "dashboard"}}{{template "content-dashboard" .}}
+{{else if eq $.Page "error"}}{{template "content-error" .}}
+{{else if eq $.Page "monitor_types"}}{{template "content-monitor_types" .}}
+{{else if eq $.Page "monitor_form"}}{{template "content-monitor_form" .}}
+{{else if eq $.Page "monitor_detail"}}{{template "content-monitor_detail" .}}
+{{else if eq $.Page "events"}}{{template "content-events" .}}
+{{else if eq $.Page "users"}}{{template "content-users" .}}
+{{else if eq $.Page "status"}}{{template "content-status" .}}
+{{else if eq $.Page "settings_general"}}{{template "content-settings_general" .}}
+{{else if eq $.Page "settings_public"}}{{template "content-settings_public" .}}
+{{else if eq $.Page "settings_notifications"}}{{template "content-settings_notifications" .}}
+{{else if eq $.Page "settings_logs"}}{{template "content-settings_logs" .}}
+{{else if eq $.Page "settings_proxies"}}{{template "content-settings_proxies" .}}
+{{end}}
+{{- end}}
+{{- end}}

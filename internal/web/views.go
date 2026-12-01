@@ -192,11 +192,16 @@ func formatPercent(part, total int) string {
 
 const partialRefreshHeader = "X-WindWatch-Partial"
 
+type pageEnvelope struct {
+	Page string
+	Data any
+}
+
 func (s *Server) render(w http.ResponseWriter, page string, status int, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := s.pages[page].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := s.pages.ExecuteTemplate(w, "layout", pageEnvelope{Page: page, Data: data}); err != nil {
 		s.log.Error("render page", "page", page, "error", err)
 	}
 }
@@ -206,7 +211,7 @@ func (s *Server) renderFragment(w http.ResponseWriter, page string, status int, 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", partialRefreshHeader)
 	w.WriteHeader(status)
-	if err := s.pages[page].ExecuteTemplate(w, page+"-live", data); err != nil {
+	if err := s.pages.ExecuteTemplate(w, page+"-live", data); err != nil {
 		s.log.Error("render fragment", "page", page, "error", err)
 	}
 }

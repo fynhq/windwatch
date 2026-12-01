@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
@@ -222,63 +221,57 @@ func (s *Store) DailyBucketsForMonitors(ctx context.Context, monitorIDs []int64,
 	}
 	defer rows.Close()
 
-	type aggregate struct {
-		bucket     model.HourBucket
-		latencySum int64
+	var (
+		currentMonitor int64
+		currentDay     int64
+		current        model.HourBucket
+		latencySum     int64
+		haveCurrent    bool
+	)
+	flush := func() {
+		if !haveCurrent {
+			return
+		}
+		if current.Total > 0 {
+			current.AvgLatency = time.Duration(latencySum/int64(current.Total)) * time.Millisecond
+			result[currentMonitor] = append(result[currentMonitor], current)
+		}
+		haveCurrent = false
 	}
-	byMonitor := make(map[int64]map[int64]*aggregate, len(monitorIDs))
 	for rows.Next() {
 		var (
-			monitorID  int64
-			bucketMS   int64
-			total      int
-			up         int
-			warning    int
-			down       int
-			latencySum int64
+			monitorID     int64
+			bucketMS      int64
+			total         int
+			up            int
+			warning       int
+			down          int
+			rowLatencySum int64
 		)
-		if err := rows.Scan(&monitorID, &bucketMS, &total, &up, &warning, &down, &latencySum); err != nil {
+		if err := rows.Scan(&monitorID, &bucketMS, &total, &up, &warning, &down, &rowLatencySum); err != nil {
 			return nil, fmt.Errorf("scan daily bucket for monitors: %w", err)
 		}
 		local := time.UnixMilli(bucketMS).In(location)
 		dayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location)
 		key := dayStart.UnixMilli()
-		days := byMonitor[monitorID]
-		if days == nil {
-			days = make(map[int64]*aggregate)
-			byMonitor[monitorID] = days
+		if !haveCurrent || monitorID != currentMonitor || key != currentDay {
+			flush()
+			current = model.HourBucket{MonitorID: monitorID, Start: dayStart}
+			currentMonitor = monitorID
+			currentDay = key
+			latencySum = 0
+			haveCurrent = true
 		}
-		entry := days[key]
-		if entry == nil {
-			entry = &aggregate{bucket: model.HourBucket{MonitorID: monitorID, Start: dayStart}}
-			days[key] = entry
-		}
-		entry.bucket.Total += total
-		entry.bucket.Up += up
-		entry.bucket.Warning += warning
-		entry.bucket.Down += down
-		entry.latencySum += latencySum
+		current.Total += total
+		current.Up += up
+		current.Warning += warning
+		current.Down += down
+		latencySum += rowLatencySum
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate daily buckets for monitors: %w", err)
 	}
-
-	for monitorID, days := range byMonitor {
-		keys := make([]int64, 0, len(days))
-		for key := range days {
-			keys = append(keys, key)
-		}
-		sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-		daily := make([]model.HourBucket, 0, len(keys))
-		for _, key := range keys {
-			entry := days[key]
-			if entry.bucket.Total > 0 {
-				entry.bucket.AvgLatency = time.Duration(entry.latencySum/int64(entry.bucket.Total)) * time.Millisecond
-			}
-			daily = append(daily, entry.bucket)
-		}
-		result[monitorID] = daily
-	}
+	flush()
 	return result, nil
 }
 

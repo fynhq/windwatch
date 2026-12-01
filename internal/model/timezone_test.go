@@ -20,6 +20,20 @@ func TestLoadTimezone(t *testing.T) {
 	}
 }
 
+func TestLoadTimezoneReusesLocation(t *testing.T) {
+	first, err := LoadTimezone("Europe/Berlin")
+	if err != nil {
+		t.Fatalf("LoadTimezone: %v", err)
+	}
+	second, err := LoadTimezone("Europe/Berlin")
+	if err != nil {
+		t.Fatalf("LoadTimezone: %v", err)
+	}
+	if first != second {
+		t.Fatal("expected cached timezone location")
+	}
+}
+
 func TestValidateTimezoneRejectsFortyFiveMinuteOffset(t *testing.T) {
 	if _, err := ValidateTimezone("Asia/Kathmandu"); err == nil {
 		t.Fatal("expected 45-minute offset to be rejected")

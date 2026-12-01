@@ -46,7 +46,7 @@ type Server struct {
 	log            *slog.Logger
 	version        string
 	assetVersion   string
-	pages          map[string]*template.Template
+	pages          *template.Template
 	staticFS       fs.FS
 	limiter        *loginLimiter
 	loginSlots     chan struct{}
@@ -91,21 +91,9 @@ func New(st *store.Store, catalogs *i18n.Catalogs, scheduler MonitorScheduler, n
 		logger = slog.Default()
 	}
 
-	pages := make(map[string]*template.Template, 8)
-	funcs := templateFuncs()
-	for _, page := range []string{
-		"login", "setup", "dashboard", "error",
-		"monitor_types", "monitor_form", "monitor_detail", "events", "users", "status",
-		"settings_general", "settings_public", "settings_notifications", "settings_logs", "settings_proxies",
-	} {
-		parsed, err := template.New("layout").Funcs(funcs).ParseFS(assets,
-			"templates/layout.html",
-			"templates/"+page+".html",
-		)
-		if err != nil {
-			return nil, fmt.Errorf("parse page %s: %w", page, err)
-		}
-		pages[page] = parsed
+	pages, err := template.New("layout").Funcs(templateFuncs()).ParseFS(assets, "templates/*.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse templates: %w", err)
 	}
 
 	staticFS, err := fs.Sub(assets, "static")

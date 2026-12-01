@@ -2,8 +2,9 @@ package web
 
 import (
 	"fmt"
-	"sync"
 	"time"
+
+	"github.com/fynhq/windwatch/internal/model"
 )
 
 type timezoneOption struct {
@@ -182,24 +183,10 @@ func buildTimezoneOptions(current string, now time.Time) []timezoneOption {
 	return options
 }
 
-var timezoneLocations = sync.OnceValue(func() map[string]*time.Location {
-	locations := make(map[string]*time.Location, len(timezoneNames))
-	for _, name := range timezoneNames {
-		if location, err := time.LoadLocation(name); err == nil {
-			locations[name] = location
-		}
-	}
-	return locations
-})
-
 func timezoneLabel(name string, now time.Time) (string, bool) {
-	location, ok := timezoneLocations()[name]
-	if !ok {
-		var err error
-		location, err = time.LoadLocation(name)
-		if err != nil {
-			return "", false
-		}
+	location, err := model.LoadTimezone(name)
+	if err != nil {
+		return "", false
 	}
 	_, offset := now.In(location).Zone()
 	if offset%1800 != 0 {

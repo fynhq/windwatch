@@ -234,6 +234,62 @@ func TestDailyBucketsForMonitors(t *testing.T) {
 	}
 }
 
+func TestDailyBucketsForMonitorsAcrossDaysAndMonitors(t *testing.T) {
+	st := newStoreTest(t)
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	firstDay := time.Date(2026, 1, 1, 0, 0, 0, 0, location)
+	secondDay := firstDay.AddDate(0, 0, 1)
+	first := createStoreHTTPMonitor(t, st, "First ordered daily")
+	second := createStoreHTTPMonitor(t, st, "Second ordered daily")
+	for _, item := range []struct {
+		id int64
+		at time.Time
+		up bool
+	}{
+		{first, firstDay.UTC().Add(10 * time.Minute), true},
+		{first, firstDay.UTC().Add(11 * time.Hour), false},
+		{first, secondDay.UTC().Add(9 * time.Hour), true},
+		{second, secondDay.UTC().Add(10 * time.Hour), true},
+	} {
+		status := model.CheckDown
+		if item.up {
+			status = model.CheckUp
+		}
+		if err := st.RecordCheck(t.Context(), model.Check{
+			MonitorID: item.id, CheckedAt: item.at, Status: status,
+			Latency: 20 * time.Millisecond, MetaJSON: "{}",
+		}, model.MonitorState{
+			Status: model.StatusUp, StatusSince: item.at, LastCheck: item.at, UpdatedAt: item.at,
+		}, nil, false); err != nil {
+			t.Fatalf("RecordCheck: %v", err)
+		}
+	}
+	if err := st.AggregateHalfHourlyRollups(t.Context(), firstDay.UTC().Add(-time.Hour), secondDay.UTC().Add(24*time.Hour), secondDay.UTC()); err != nil {
+		t.Fatalf("AggregateHalfHourlyRollups: %v", err)
+	}
+
+	daily, err := st.DailyBucketsForMonitors(t.Context(), []int64{second, first}, firstDay, secondDay.AddDate(0, 0, 1), location)
+	if err != nil {
+		t.Fatalf("DailyBucketsForMonitors: %v", err)
+	}
+	if len(daily[first]) != 2 {
+		t.Fatalf("first daily buckets = %+v", daily[first])
+	}
+	if !daily[first][0].Start.Equal(firstDay) || daily[first][0].Total != 2 ||
+		daily[first][0].Up != 1 || daily[first][0].Down != 1 || daily[first][0].AvgLatency != 20*time.Millisecond {
+		t.Fatalf("first day bucket = %+v", daily[first][0])
+	}
+	if !daily[first][1].Start.Equal(secondDay) || daily[first][1].Total != 1 || daily[first][1].Up != 1 {
+		t.Fatalf("second day bucket = %+v", daily[first][1])
+	}
+	if len(daily[second]) != 1 || !daily[second][0].Start.Equal(secondDay) || daily[second][0].Total != 1 {
+		t.Fatalf("second monitor buckets = %+v", daily[second])
+	}
+}
+
 func TestHalfHourlyRollupTimezoneAggregation(t *testing.T) {
 	st := newStoreTest(t)
 	location, err := time.LoadLocation("Asia/Shanghai")

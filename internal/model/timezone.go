@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -11,15 +12,21 @@ const (
 	DefaultTimezone = "UTC"
 )
 
+var timezoneCache sync.Map
+
 func LoadTimezone(value string) (*time.Location, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return time.UTC, nil
 	}
+	if cached, ok := timezoneCache.Load(value); ok {
+		return cached.(*time.Location), nil
+	}
 	location, err := time.LoadLocation(value)
 	if err != nil {
 		return nil, fmt.Errorf("invalid timezone %q: %w", value, err)
 	}
+	timezoneCache.Store(value, location)
 	return location, nil
 }
 

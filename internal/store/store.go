@@ -87,7 +87,7 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("open sqlite read pool: %w", err)
 		}
 		readDB.SetMaxOpenConns(2)
-		readDB.SetMaxIdleConns(2)
+		readDB.SetMaxIdleConns(1)
 		if err := readDB.Ping(); err != nil {
 			readDB.Close()
 			db.Close()
