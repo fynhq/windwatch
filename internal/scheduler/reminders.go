@@ -60,9 +60,7 @@ func (s *Scheduler) processReminders(
 		count, interval = policy.WarningReminderCount, policy.WarningReminderInterval
 	}
 	if count <= 0 {
-		if previousStatus != nextState.Status {
-			s.deleteReminderState(ctx, monitor.ID, currentKind)
-		}
+		s.deleteReminderState(ctx, monitor.ID, currentKind)
 		return
 	}
 
@@ -91,6 +89,16 @@ func (s *Scheduler) processReminders(
 				return
 			}
 			s.log.Warn("save reminder state", "monitor_id", monitor.ID, "error", err)
+			return
+		}
+	} else if desired := desiredReminderTime(state, interval); !state.NextAt.Equal(desired) {
+		state.NextAt = desired
+		if err := s.store.SaveReminderStateGuarded(ctx, state, checkedAt, nil, guard); err != nil {
+			if errors.Is(err, store.ErrResultStale) || errors.Is(err, store.ErrNotFound) {
+				s.log.Debug("discarding realigned reminder state", "monitor_id", monitor.ID)
+				return
+			}
+			s.log.Warn("realign reminder state", "monitor_id", monitor.ID, "error", err)
 			return
 		}
 	}
@@ -153,6 +161,13 @@ func (s *Scheduler) buildReminderNotification(
 	notification.Reminder = sequence
 	notification.ReminderTotal = total
 	return notification
+}
+
+func desiredReminderTime(state model.NotificationReminder, interval time.Duration) time.Time {
+	if state.SentCount == 0 || state.UpdatedAt.IsZero() {
+		return state.StatusSince.Add(interval)
+	}
+	return state.UpdatedAt.Add(interval)
 }
 
 func warningContextKey(monitor model.Monitor, result model.CheckResult) string {

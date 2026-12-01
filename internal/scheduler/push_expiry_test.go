@@ -42,7 +42,7 @@ func evaluatePush(t *testing.T, s *Scheduler, st *store.Store, id int64) model.C
 	if err != nil {
 		t.Fatalf("MonitorConfigByID: %v", err)
 	}
-	s.enqueuePushOutcomeVersioned(t.Context(), monitor, false, 0, true)
+	s.enqueuePushOutcomeVersioned(t.Context(), monitor, 0, true)
 	select {
 	case job := <-s.results:
 		s.apply(context.Background(), job)
@@ -56,7 +56,7 @@ func evaluatePush(t *testing.T, s *Scheduler, st *store.Store, id int64) model.C
 func TestPushHeartbeatExpiryEntersDown(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	s, st, id := newPushExpiryFixture(t, now, 2, 1)
-	if err := st.RecordHeartbeat(t.Context(), id, now.Add(-10*time.Minute)); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-10*time.Minute)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestPushHeartbeatExpiryEntersDown(t *testing.T) {
 func TestPushHeartbeatBoundaryStaysUp(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	s, st, id := newPushExpiryFixture(t, now, 1, 1)
-	if err := st.RecordHeartbeat(t.Context(), id, now.Add(-(time.Minute + 5*time.Second))); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-(time.Minute + 5*time.Second))); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	result := evaluatePush(t, s, st, id)
@@ -109,7 +109,7 @@ func TestPushWithoutHeartbeatStaysPending(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MonitorConfigByID: %v", err)
 	}
-	s.enqueuePushOutcomeVersioned(t.Context(), monitor, false, 0, true)
+	s.enqueuePushOutcomeVersioned(t.Context(), monitor, 0, true)
 	select {
 	case job := <-s.results:
 		t.Fatalf("evaluation without heartbeat enqueued %+v", job)
@@ -124,7 +124,7 @@ func TestPushWithoutHeartbeatStaysPending(t *testing.T) {
 func TestPushRecoversAfterFreshHeartbeat(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	s, st, id := newPushExpiryFixture(t, now, 1, 1)
-	if err := st.RecordHeartbeat(t.Context(), id, now.Add(-10*time.Minute)); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-10*time.Minute)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	evaluatePush(t, s, st, id)
@@ -132,7 +132,7 @@ func TestPushRecoversAfterFreshHeartbeat(t *testing.T) {
 	if err != nil || current.State.Status != model.StatusDown {
 		t.Fatalf("state=%+v err=%v", current.State, err)
 	}
-	if err := st.RecordHeartbeat(t.Context(), id, now); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	s.now = func() time.Time { return now.Add(time.Minute) }

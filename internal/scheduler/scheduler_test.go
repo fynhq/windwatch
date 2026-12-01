@@ -206,7 +206,7 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
 	push.ID = id
-	if err := st.RecordHeartbeat(t.Context(), id, now); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -216,7 +216,7 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MonitorConfigByID: %v", err)
 	}
-	s.enqueuePushOutcomeVersioned(t.Context(), pushConfig, false, 0, true)
+	s.enqueuePushOutcomeVersioned(t.Context(), pushConfig, 0, true)
 	select {
 	case outcome := <-s.results:
 		if !outcome.result.Success {
@@ -274,6 +274,7 @@ func TestSchedulerManualCheckPersistsResults(t *testing.T) {
 
 	now := time.Now().UTC()
 	monitor := schedulerTestMonitor(server.URL)
+	monitor.Enabled = true
 	id, err := st.CreateMonitor(t.Context(), monitor, now)
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
@@ -281,7 +282,7 @@ func TestSchedulerManualCheckPersistsResults(t *testing.T) {
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := New(st, checker.NewRegistry(), logger)
-	s.initialDelay = func(time.Duration) time.Duration { return 0 }
+	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	s.nextDelay = func(d time.Duration) time.Duration { return d }
 	s.recheckDelay = 0
 

@@ -109,6 +109,90 @@ func TestFailureStartedAtSurvivesRawCheckCleanup(t *testing.T) {
 	}
 }
 
+func TestDrainResultsConsumesMoreThanChannelCapacity(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "drain-full.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	monitor := schedulerTestMonitor("https://example.com")
+	monitor.Enabled = true
+	id, err := st.CreateMonitor(t.Context(), monitor, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(st, checker.NewRegistry(), logger)
+	s.inflight[id] = struct{}{}
+	total := resultBuffer + 4
+	producerDone := make(chan struct{})
+	go func() {
+		defer close(producerDone)
+		for i := 0; i < total; i++ {
+			s.sendOutcome(outcome{
+				monitorID: id,
+				result:    model.CheckResult{Success: true, MetaJSON: "{}"},
+				checkedAt: now.Add(time.Duration(i) * time.Second),
+			})
+		}
+		s.workersOnce.Do(func() { close(s.workersDone) })
+	}()
+	s.drainResults()
+	<-producerDone
+
+	stats, err := st.UptimeStats(t.Context(), id, now.Add(-time.Second))
+	if err != nil {
+		t.Fatalf("UptimeStats: %v", err)
+	}
+	if stats.Total != total {
+		t.Fatalf("drained checks = %d, want %d", stats.Total, total)
+	}
+	s.mu.Lock()
+	_, busy := s.inflight[id]
+	s.mu.Unlock()
+	if busy {
+		t.Fatal("inflight entry was not released after draining")
+	}
+}
+
+func TestExecuteDiscardsDisabledMonitor(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "paused-check.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	monitor := schedulerTestMonitor("https://example.com")
+	id, err := st.CreateMonitor(t.Context(), monitor, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(st, checker.NewRegistry(), logger)
+	s.execute(t.Context(), id)
+
+	stats, err := st.UptimeStats(t.Context(), id, now.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("UptimeStats: %v", err)
+	}
+	if stats.Total != 0 {
+		t.Fatalf("disabled monitor persisted %d checks", stats.Total)
+	}
+	s.mu.Lock()
+	_, busy := s.inflight[id]
+	s.mu.Unlock()
+	if busy {
+		t.Fatal("disabled monitor left an inflight entry")
+	}
+}
+
 func TestShutdownDrainsResultsQueuedByWorkers(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "shutdown.db"))
 	if err != nil {
@@ -139,7 +223,7 @@ func TestShutdownDrainsResultsQueuedByWorkers(t *testing.T) {
 		defer s.workerWG.Done()
 		close(started)
 		<-ctx.Done()
-		s.sendOutcome(ctx, outcome{
+		s.sendOutcome(outcome{
 			monitorID: id,
 			result:    model.CheckResult{Success: true, MetaJSON: "{}"},
 			checkedAt: now,

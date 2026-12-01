@@ -65,7 +65,7 @@ func TestPushResumeStartsFreshHeartbeatWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
-	if err := st.RecordHeartbeat(t.Context(), id, now.Add(-time.Hour)); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-time.Hour)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	if err := s.SetMonitorEnabled(t.Context(), id, false); err != nil {

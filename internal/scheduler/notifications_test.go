@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"database/sql"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -55,6 +56,62 @@ func newNotificationTestScheduler(t *testing.T) (*Scheduler, *store.Store, *fake
 	sink := &fakeNotificationSink{}
 	s.SetNotifier(sink)
 	return s, st, sink, channelID
+}
+
+func TestApplyDoesNotPersistStateChangeWhenChannelLookupFails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "channel-failure.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(st, checker.NewRegistry(), logger)
+	sink := &fakeNotificationSink{}
+	s.SetNotifier(sink)
+	now := time.Now().UTC().Truncate(time.Second)
+	monitor := schedulerTestMonitor("https://example.com")
+	monitor.Enabled = true
+	monitor.NotifyEnabled = true
+	id, err := st.CreateMonitor(t.Context(), monitor, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open probe database: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), "DROP TABLE notification_channels"); err != nil {
+		t.Fatalf("drop notification_channels: %v", err)
+	}
+
+	s.apply(t.Context(), outcome{
+		monitorID: id,
+		result:    model.CheckResult{Success: false, ErrorKind: model.ErrorKindTimeout, ErrorMessage: "down"},
+		checkedAt: now,
+	})
+	current, err := st.MonitorConfigByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("MonitorConfigByID: %v", err)
+	}
+	if current.State.Status == model.StatusDown {
+		t.Fatal("state advanced even though the notification intent could not be prepared")
+	}
+	checks, err := st.RecentCheckSummaries(t.Context(), id, 10)
+	if err != nil {
+		t.Fatalf("RecentCheckSummaries: %v", err)
+	}
+	if len(checks) != 0 {
+		t.Fatalf("checks persisted during failed notification preparation: %+v", checks)
+	}
+	if notifications := sink.snapshot(); len(notifications) != 0 {
+		t.Fatalf("notifications emitted without channel lookup: %+v", notifications)
+	}
 }
 
 func TestApplyEnqueuesDownAndRecoveryNotifications(t *testing.T) {

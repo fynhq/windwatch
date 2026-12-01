@@ -46,7 +46,6 @@ type outcome struct {
 	result           model.CheckResult
 	checkedAt        time.Time
 	failureStartedAt time.Time
-	manual           bool
 	generation       uint64
 	revision         int64
 	versioned        bool
@@ -183,14 +182,21 @@ func (s *Scheduler) recoverTask(task string) {
 	}
 }
 
-func (s *Scheduler) executeSafely(ctx context.Context, monitorID int64, manual bool) {
+func (s *Scheduler) executeSafely(ctx context.Context, monitorID int64) {
 	defer s.recoverTask("check")
-	s.execute(ctx, monitorID, manual)
+	s.execute(ctx, monitorID)
 }
 
 func (s *Scheduler) applySafely(ctx context.Context, job outcome) {
+	defer s.releaseInflight(job.monitorID)
 	defer s.recoverTask("collector-apply")
 	s.apply(ctx, job)
+}
+
+func (s *Scheduler) releaseInflight(monitorID int64) {
+	s.mu.Lock()
+	delete(s.inflight, monitorID)
+	s.mu.Unlock()
 }
 
 func (s *Scheduler) Reload(monitorID int64) error {
@@ -265,7 +271,7 @@ func (s *Scheduler) CheckNow(monitorID int64) error {
 	s.mu.Unlock()
 	go func() {
 		defer s.workerWG.Done()
-		s.executeSafely(runCtx, monitorID, true)
+		s.executeSafely(runCtx, monitorID)
 	}()
 	return nil
 }
@@ -354,12 +360,12 @@ func (s *Scheduler) runMonitor(ctx context.Context, monitor model.Monitor) {
 			return
 		case <-timer.C:
 		}
-		s.executeSafely(ctx, monitor.ID, false)
+		s.executeSafely(ctx, monitor.ID)
 		timer.Reset(s.nextDelay(monitor.Interval))
 	}
 }
 
-func (s *Scheduler) execute(ctx context.Context, monitorID int64, manual bool) {
+func (s *Scheduler) execute(ctx context.Context, monitorID int64) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -371,10 +377,11 @@ func (s *Scheduler) execute(ctx context.Context, monitorID int64, manual bool) {
 	s.inflight[monitorID] = struct{}{}
 	generation := s.generations[monitorID]
 	s.mu.Unlock()
+	queued := false
 	defer func() {
-		s.mu.Lock()
-		delete(s.inflight, monitorID)
-		s.mu.Unlock()
+		if !queued {
+			s.releaseInflight(monitorID)
+		}
 	}()
 
 	monitor, err := s.store.MonitorConfigByID(ctx, monitorID)
@@ -385,11 +392,11 @@ func (s *Scheduler) execute(ctx context.Context, monitorID int64, manual bool) {
 		s.log.Error("load monitor for check", "monitor_id", monitorID, "error", err)
 		return
 	}
-	if !monitor.Enabled && !manual {
+	if !monitor.Enabled {
 		return
 	}
 	if monitor.Type == model.MonitorTypePush {
-		s.enqueuePushOutcomeVersioned(ctx, monitor, manual, generation, true)
+		queued = s.enqueuePushOutcomeVersioned(ctx, monitor, generation, true)
 		return
 	}
 
@@ -397,7 +404,7 @@ func (s *Scheduler) execute(ctx context.Context, monitorID int64, manual bool) {
 	if monitor.ProxyID != nil && (monitor.Type == model.MonitorTypeHTTP || monitor.Type == model.MonitorTypeTCP) {
 		egress, err = s.resolveProxy(ctx, *monitor.ProxyID)
 		if err != nil {
-			s.sendOutcome(ctx, outcome{
+			s.sendOutcome(outcome{
 				monitorID: monitorID,
 				result: model.CheckResult{
 					ErrorKind:    model.ErrorKindProxy,
@@ -405,11 +412,11 @@ func (s *Scheduler) execute(ctx context.Context, monitorID int64, manual bool) {
 					MetaJSON:     "{}",
 				},
 				checkedAt:  s.now().UTC(),
-				manual:     manual,
 				generation: generation,
 				revision:   monitor.ConfigRevision,
 				versioned:  true,
 			})
+			queued = true
 			return
 		}
 	}
@@ -448,16 +455,16 @@ func (s *Scheduler) execute(ctx context.Context, monitorID int64, manual bool) {
 		}
 	}
 
-	s.sendOutcome(ctx, outcome{
+	s.sendOutcome(outcome{
 		monitorID:        monitorID,
 		result:           result,
 		checkedAt:        s.now().UTC(),
 		failureStartedAt: failureStartedAt,
-		manual:           manual,
 		generation:       generation,
 		revision:         monitor.ConfigRevision,
 		versioned:        true,
 	})
+	queued = true
 }
 
 func (s *Scheduler) probe(ctx context.Context, monitor model.Monitor, egress *outboundproxy.Config, timeout time.Duration) (model.CheckResult, bool) {
@@ -539,19 +546,19 @@ func (s *Scheduler) runPushMonitor(ctx context.Context, monitor model.Monitor) {
 			return
 		case <-timer.C:
 		}
-		s.executeSafely(ctx, monitor.ID, false)
+		s.executeSafely(ctx, monitor.ID)
 		timer.Reset(tick)
 	}
 }
 
-func (s *Scheduler) enqueuePushOutcomeVersioned(ctx context.Context, monitor model.Monitor, manual bool, generation uint64, versioned bool) {
+func (s *Scheduler) enqueuePushOutcomeVersioned(ctx context.Context, monitor model.Monitor, generation uint64, versioned bool) bool {
 	token, err := s.store.PushTokenByMonitorID(ctx, monitor.ID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && token.LastHeartbeat.IsZero()) {
-		return
+		return false
 	}
 	if err != nil {
 		s.log.Error("load push token", "monitor_id", monitor.ID, "error", err)
-		return
+		return false
 	}
 
 	now := s.now().UTC()
@@ -565,27 +572,19 @@ func (s *Scheduler) enqueuePushOutcomeVersioned(ctx context.Context, monitor mod
 		result.ErrorKind = model.ErrorKindHeartbeatTimeout
 		result.ErrorMessage = fmt.Sprintf("no heartbeat since %s", token.LastHeartbeat.Format(time.RFC3339))
 	}
-	s.sendOutcome(ctx, outcome{
+	s.sendOutcome(outcome{
 		monitorID:  monitor.ID,
 		result:     result,
 		checkedAt:  now,
-		manual:     manual,
 		generation: generation,
 		revision:   monitor.ConfigRevision,
 		versioned:  versioned,
 	})
+	return true
 }
 
-func (s *Scheduler) sendOutcome(ctx context.Context, job outcome) {
-	select {
-	case s.results <- job:
-		return
-	case <-ctx.Done():
-		select {
-		case s.results <- job:
-		default:
-		}
-	}
+func (s *Scheduler) sendOutcome(job outcome) {
+	s.results <- job
 }
 
 func (s *Scheduler) resolveProxy(ctx context.Context, proxyID int64) (*outboundproxy.Config, error) {
@@ -608,7 +607,20 @@ func (s *Scheduler) collect(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			<-s.workersDone
+			s.drainResults()
+			return
+		case job := <-s.results:
+			s.applySafely(context.Background(), job)
+		}
+	}
+}
+
+func (s *Scheduler) drainResults() {
+	for {
+		select {
+		case job := <-s.results:
+			s.applySafely(context.Background(), job)
+		case <-s.workersDone:
 			for {
 				select {
 				case job := <-s.results:
@@ -617,8 +629,6 @@ func (s *Scheduler) collect(ctx context.Context) {
 					return
 				}
 			}
-		case job := <-s.results:
-			s.applySafely(context.Background(), job)
 		}
 	}
 }
@@ -636,7 +646,7 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 		s.log.Error("load monitor for result", "monitor_id", job.monitorID, "error", err)
 		return
 	}
-	if !monitor.Enabled && !job.manual {
+	if !monitor.Enabled {
 		s.log.Debug("discarding result for paused monitor", "monitor_id", monitor.ID)
 		return
 	}
@@ -662,13 +672,18 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 	if event != nil && event.Type == model.EventDown && !nextState.FailureStartedAt.IsZero() {
 		event.StartedAt = nextState.FailureStartedAt
 	}
+	notificationChanged := event != nil || transition.warningChanged
+	reminderCandidate := warningActive || nextState.Status == model.StatusDown
 	notificationDataAvailable := true
-	if (event != nil || transition.warningChanged || warningActive || nextState.Status == model.StatusDown) &&
-		s.notifier != nil && monitor.NotifyEnabled {
+	if (notificationChanged || reminderCandidate) && s.notifier != nil && monitor.NotifyEnabled {
 		channels, err := s.store.EnabledNotificationChannelIDsForMonitor(ctx, monitor.ID)
 		if err != nil {
+			if notificationChanged {
+				s.log.Error("load notification channels for state change", "monitor_id", monitor.ID, "error", err)
+				return
+			}
 			notificationDataAvailable = false
-			s.log.Warn("load enabled notification channels", "monitor_id", monitor.ID, "error", err)
+			s.log.Warn("load notification channels for reminders", "monitor_id", monitor.ID, "error", err)
 		} else {
 			monitor.EnabledNotificationChannelIDs = channels
 		}
@@ -685,6 +700,7 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 	}
 	if job.result.Certificate != nil {
 		check.CertFingerprint = job.result.Certificate.Fingerprint
+		check.Certificate = job.result.Certificate
 	}
 	if event != nil && event.Type == model.EventDown {
 		event.Message = job.result.ErrorMessage
@@ -731,7 +747,7 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 	guard := store.ResultGuard{
 		Versioned:        job.versioned,
 		ExpectedRevision: job.revision,
-		RequireEnabled:   job.versioned && !job.manual,
+		RequireEnabled:   job.versioned,
 	}
 	if err := s.store.RecordCheckWithNotificationsGuarded(
 		ctx, check, nextState, event, transition.closeDown, notifications, transition.warningContext, guard,
@@ -742,11 +758,6 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 		}
 		s.log.Error("record check", "monitor_id", monitor.ID, "error", err)
 		return
-	}
-	if job.result.Certificate != nil {
-		if err := s.store.UpsertCertificate(ctx, *job.result.Certificate); err != nil {
-			s.log.Warn("store certificate", "monitor_id", monitor.ID, "error", err)
-		}
 	}
 	if event != nil {
 		s.log.Info("monitor state changed",
@@ -821,13 +832,6 @@ func outageCycles(downtime, interval time.Duration, monitorType model.MonitorTyp
 	return cycles
 }
 
-func rollupStart(now, last time.Time, hasLast bool) time.Time {
-	if hasLast {
-		return last.Add(-30 * time.Minute)
-	}
-	return now.Add(-rawRetention).Truncate(30 * time.Minute)
-}
-
 func truncateErrorText(value string) string {
 	return model.TruncateText(value, 512)
 }
@@ -865,86 +869,5 @@ func (s *Scheduler) warningNotification(monitor model.Monitor, result model.Chec
 		OccurredAt:    at,
 		Cert:          result.Certificate,
 		Key:           model.WarnCertNotificationKey(monitor.ID, fingerprint, monitor.HTTP.CertWarnDays, nextState.StatusSince),
-	}
-}
-
-func (s *Scheduler) maintain(ctx context.Context) {
-	aggregate := func(now time.Time) error {
-		untilHalfHour := now.Truncate(30 * time.Minute)
-		sinceHalfHour := rollupStart(now, time.Time{}, false)
-		if last, ok, err := s.store.LastRollupStart(ctx); err != nil {
-			return err
-		} else if ok {
-			sinceHalfHour = rollupStart(now, last, true)
-		}
-		if untilHalfHour.After(sinceHalfHour) {
-			if err := s.store.AggregateHalfHourlyRollups(ctx, sinceHalfHour, untilHalfHour, now); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	pruneRollups := func(now time.Time) error {
-		untilHalfHour := now.Truncate(30 * time.Minute)
-		if err := s.store.DeleteRollupsBefore(ctx, untilHalfHour.Add(-halfHourlyRetention)); err != nil {
-			return fmt.Errorf("delete old half-hourly rollups: %w", err)
-		}
-		return nil
-	}
-	cleanup := func() {
-		now := s.now().UTC()
-		if err := s.store.DeleteExpiredSessions(ctx, now); err != nil {
-			s.log.Warn("delete expired sessions", "error", err)
-		}
-		if err := s.store.DeleteNotificationsBefore(ctx, now.Add(-notificationRetention)); err != nil {
-			s.log.Warn("delete old notifications", "error", err)
-		}
-		if err := s.store.DeleteUnreferencedCertificates(ctx, now.Add(-certificateRetention)); err != nil {
-			s.log.Warn("delete unreferenced certificates", "error", err)
-		}
-		if err := aggregate(now); err != nil {
-			s.log.Error("aggregate rollups", "error", err)
-			return
-		}
-		if err := pruneRollups(now); err != nil {
-			s.log.Error("prune rollups", "error", err)
-			return
-		}
-		if err := s.store.DeleteChecksBefore(ctx, now.Add(-rawRetention)); err != nil {
-			s.log.Warn("delete old checks", "error", err)
-		}
-		if err := s.store.DeleteEventsBefore(ctx, now.Add(-eventRetention)); err != nil {
-			s.log.Warn("delete old events", "error", err)
-		}
-		if err := s.store.CheckpointWAL(ctx); err != nil {
-			s.log.Warn("checkpoint wal", "error", err)
-		}
-		debug.FreeOSMemory()
-	}
-	cleanupSafely := func() {
-		defer s.recoverTask("maintenance")
-		cleanup()
-	}
-	aggregateSafely := func() {
-		defer s.recoverTask("rollup")
-		if err := aggregate(s.now().UTC()); err != nil {
-			s.log.Error("aggregate rollups", "error", err)
-		}
-	}
-	cleanupSafely()
-
-	rollupTicker := time.NewTicker(rollupInterval)
-	defer rollupTicker.Stop()
-	cleanupTicker := time.NewTicker(6 * time.Hour)
-	defer cleanupTicker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-rollupTicker.C:
-			aggregateSafely()
-		case <-cleanupTicker.C:
-			cleanupSafely()
-		}
 	}
 }

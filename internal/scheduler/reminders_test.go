@@ -71,6 +71,52 @@ func TestFailureReminderSchedule(t *testing.T) {
 	}
 }
 
+func TestFailureReminderUsesUpdatedIntervalForCurrentEpisode(t *testing.T) {
+	s, st, sink, channelID := newNotificationTestScheduler(t)
+	now := time.UnixMilli(time.Now().UTC().UnixMilli())
+	monitor := schedulerTestMonitor("https://example.com")
+	monitor.Enabled = true
+	monitor.NotifyEnabled = true
+	monitor.NotificationChannelIDs = []int64{channelID}
+	monitor.Reminders = model.NotificationPolicy{
+		FailureReminderCount:    2,
+		FailureReminderInterval: 30 * time.Minute,
+	}
+	id, err := st.CreateMonitor(t.Context(), monitor, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	applyFailure := func(scheduler *Scheduler, at time.Time) {
+		scheduler.apply(t.Context(), outcome{
+			monitorID: id,
+			result:    model.CheckResult{Success: false, ErrorMessage: "connection refused"},
+			checkedAt: at,
+		})
+	}
+	applyFailure(s, now)
+	applyFailure(s, now.Add(30*time.Minute))
+	if len(sink.notifications) != 2 {
+		t.Fatalf("notifications before interval change = %d, want 2", len(sink.notifications))
+	}
+
+	current, err := st.MonitorByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("MonitorByID: %v", err)
+	}
+	current.Reminders.FailureReminderCount = 2
+	current.Reminders.FailureReminderInterval = 10 * time.Minute
+	if err := st.UpdateMonitor(t.Context(), current, now.Add(31*time.Minute)); err != nil {
+		t.Fatalf("UpdateMonitor: %v", err)
+	}
+	applyFailure(s, now.Add(41*time.Minute))
+	if len(sink.notifications) != 3 {
+		t.Fatalf("updated interval did not schedule the next reminder: count=%d", len(sink.notifications))
+	}
+	if sink.notifications[2].Reminder != 2 {
+		t.Fatalf("updated reminder = %+v", sink.notifications[2])
+	}
+}
+
 func TestWarningReminderSchedule(t *testing.T) {
 	s, st, sink, channelID := newNotificationTestScheduler(t)
 	now := time.UnixMilli(time.Now().UTC().UnixMilli())
