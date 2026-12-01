@@ -47,6 +47,40 @@ func TestOutboxDispatchesAndClears(t *testing.T) {
 	waitOutboxEmpty(t, st)
 }
 
+func TestOutboxExpansionDefersDeliveryToSender(t *testing.T) {
+	service, st := testNotifyService(t)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	channel := createTestChannel(t, service, st, "Expansion hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	monitorID := createTestMonitor(t, st, channel.ID)
+	notification := model.Notification{
+		Key: "outbox:expand", Kind: model.EventDown, MonitorID: monitorID,
+		MonitorName: "Outbox", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
+		Status: model.StatusDown, Message: "boom", OccurredAt: time.Now().UTC(),
+	}
+	if err := service.dispatch(t.Context(), notification, false); err != nil {
+		t.Fatalf("expand dispatch: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expansion performed %d HTTP requests", hits.Load())
+	}
+	due, err := st.DuePendingNotifications(t.Context(), time.Now().UTC(), 10)
+	if err != nil {
+		t.Fatalf("DuePendingNotifications: %v", err)
+	}
+	if len(due) != 1 {
+		t.Fatalf("due pending notifications = %d, want 1", len(due))
+	}
+	service.retryDue(t.Context())
+	if hits.Load() != 1 {
+		t.Fatalf("sender HTTP requests = %d, want 1", hits.Load())
+	}
+}
+
 func TestOutboxSurvivesServiceRestart(t *testing.T) {
 	service, st := testNotifyService(t)
 	hits := make(chan struct{}, 1)

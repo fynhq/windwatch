@@ -89,6 +89,10 @@ func (s *Service) retryLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.deliveryWake:
+			s.runSafely("retry", func() {
+				s.retryDue(ctx)
+			})
 		case <-ticker.C:
 			s.runSafely("retry", func() {
 				s.retryDue(ctx)
@@ -104,7 +108,13 @@ func (s *Service) retryDue(ctx context.Context) {
 	if limit <= 0 {
 		limit = 20
 	}
-	entries, err := s.store.DuePendingNotifications(retryCtx, time.Now().UTC(), limit)
+	afterID := int64(0)
+	select {
+	case <-s.recoveryDone:
+	default:
+		afterID = s.recoveryCutoff
+	}
+	entries, err := s.store.DuePendingNotificationsAfter(retryCtx, time.Now().UTC(), limit, afterID)
 	if err != nil {
 		s.log.Error("load due notifications", "error", err)
 		return
@@ -226,6 +236,9 @@ func (s *Service) attemptEntry(ctx context.Context, entry model.NotificationLog)
 	}
 	if !channel.Enabled {
 		return permanentError{err: errors.New("notification channel is disabled")}
+	}
+	if entry.Channel != string(channel.Type) {
+		return permanentError{err: fmt.Errorf("notification channel type changed from %q to %q", entry.Channel, channel.Type)}
 	}
 	switch channel.Type {
 	case model.NotificationChannelTelegram:

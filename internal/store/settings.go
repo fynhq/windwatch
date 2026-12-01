@@ -125,6 +125,10 @@ func (s *Store) DeferNotification(ctx context.Context, dedupeKey, channel string
 }
 
 func (s *Store) DuePendingNotifications(ctx context.Context, now time.Time, limit int) ([]model.NotificationLog, error) {
+	return s.DuePendingNotificationsAfter(ctx, now, limit, 0)
+}
+
+func (s *Store) DuePendingNotificationsAfter(ctx context.Context, now time.Time, limit int, afterID int64) ([]model.NotificationLog, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -132,10 +136,11 @@ func (s *Store) DuePendingNotifications(ctx context.Context, now time.Time, limi
 		SELECT id, dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
 			created_at_ms, sent_at_ms, attempts, next_attempt_at_ms
 		FROM notify_log
-		WHERE status = 'pending' AND (next_attempt_at_ms IS NULL OR next_attempt_at_ms <= ?)
+		WHERE status = 'pending' AND id > ?
+		  AND (next_attempt_at_ms IS NULL OR next_attempt_at_ms <= ?)
 		ORDER BY created_at_ms ASC, id ASC
 		LIMIT ?
-	`, now.UTC().UnixMilli(), limit)
+	`, afterID, now.UTC().UnixMilli(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list due notifications: %w", err)
 	}

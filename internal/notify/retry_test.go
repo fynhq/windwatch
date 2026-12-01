@@ -56,6 +56,83 @@ func TestStateNotificationMonitorID(t *testing.T) {
 	}
 }
 
+func TestAttemptEntryRejectsChangedChannelType(t *testing.T) {
+	service, st := testNotifyService(t)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	channel := createTestChannel(t, service, st, "Switchable", model.NotificationChannelTelegram, "123", "", "token", true)
+	now := time.Now().UTC()
+	claimed, id, err := st.ClaimNotificationID(t.Context(), "down:type-change:1", "telegram", channel.ID, channel.Name, "123", "old telegram text", "Example", now)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimNotificationID claimed=%v id=%d err=%v", claimed, id, err)
+	}
+	entry := model.NotificationLog{
+		ID: id, DedupeKey: "down:type-change:1", Channel: "telegram", ChannelID: channel.ID,
+		ChannelName: channel.Name, MonitorName: "Example", Target: "123",
+		Status: "pending", Payload: "old telegram text", CreatedAt: now,
+	}
+	channel.Type = model.NotificationChannelWebhook
+	channel.WebhookURL = server.URL
+	channel.WebhookFormat = model.WebhookFormatGeneric
+	channel.TelegramChatIDs = ""
+	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UpdateNotificationChannel: %v", err)
+	}
+
+	err = service.attemptEntry(t.Context(), entry)
+	if err == nil || !strings.Contains(err.Error(), "channel type changed") {
+		t.Fatalf("attemptEntry error = %v, want channel type change", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("changed channel received %d webhook requests", hits.Load())
+	}
+}
+
+func TestRetryDueSendsDifferentTargetsConcurrently(t *testing.T) {
+	service, st := testNotifyService(t)
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		started <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	now := time.Now().UTC()
+	for i := 0; i < 2; i++ {
+		channel := createTestChannel(t, service, st, fmt.Sprintf("Concurrent %d", i), model.NotificationChannelWebhook, "", server.URL, "", true)
+		claimed, _, err := st.ClaimNotificationID(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.Name, channel.NotificationTarget(), `{"event":"down"}`, "Example", now)
+		if err != nil || !claimed {
+			t.Fatalf("ClaimNotificationID claimed=%v err=%v", claimed, err)
+		}
+		if err := st.DeferNotification(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.NotificationTarget(), now); err != nil {
+			t.Fatalf("DeferNotification: %v", err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		service.retryDue(t.Context())
+		close(done)
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			close(release)
+			<-done
+			t.Fatal("retry worker did not send different targets concurrently")
+		}
+	}
+	close(release)
+	<-done
+}
+
 func TestFailedNotificationIsScheduledAndRetried(t *testing.T) {
 	service, st := testNotifyService(t)
 	service.retrySchedule = func(int) time.Duration { return 0 }

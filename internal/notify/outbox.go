@@ -67,7 +67,7 @@ func (s *Service) processOutbox(ctx context.Context) {
 				s.deleteOutbox(ctx, entry.ID)
 				continue
 			}
-			if err := s.dispatch(ctx, notification); err != nil {
+			if err := s.dispatch(ctx, notification, false); err != nil {
 				if ctx.Err() != nil {
 					return
 				}
@@ -88,6 +88,7 @@ func (s *Service) processOutbox(ctx context.Context) {
 			}
 			s.deleteOutbox(ctx, entry.ID)
 		}
+		s.wakeDelivery()
 		if len(entries) < outboxBatchSize {
 			return
 		}
