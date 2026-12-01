@@ -36,19 +36,6 @@ func (s *Store) ReminderState(ctx context.Context, monitorID int64, kind string)
 	return state, true, nil
 }
 
-func (s *Store) SaveReminderState(ctx context.Context, state model.NotificationReminder, now time.Time) error {
-	return saveReminderState(ctx, s.db, state, now)
-}
-
-func (s *Store) SaveReminderStateWithNotification(
-	ctx context.Context,
-	state model.NotificationReminder,
-	now time.Time,
-	notification *model.Notification,
-) error {
-	return s.SaveReminderStateGuarded(ctx, state, now, notification, ReminderGuard{})
-}
-
 func (s *Store) SaveReminderStateGuarded(
 	ctx context.Context,
 	state model.NotificationReminder,

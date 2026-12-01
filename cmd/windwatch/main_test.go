@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +92,7 @@ func TestResetPasswordFromStdin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AdminByUsername: %v", err)
 	}
-	verified, err := secret.VerifyPassword(admin.PasswordHash, "new-password-123")
+	verified, err := secret.VerifyPasswordContext(context.Background(), admin.PasswordHash, "new-password-123")
 	if err != nil || !verified {
 		t.Fatalf("new password verified=%v err=%v", verified, err)
 	}

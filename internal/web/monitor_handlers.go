@@ -783,16 +783,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, auth model
 		pageData:  data,
 		Events:    rows,
 		HasEvents: len(rows) > 0,
-		Total:     len(rows),
 	}
 	for _, row := range rows {
-		switch {
-		case row.Ongoing:
+		if row.Ongoing {
 			page.OngoingCount++
-		case row.TypeClass == "status-down":
-			page.DownCount++
-		default:
-			page.UpCount++
 		}
 	}
 	s.render(w, "events", http.StatusOK, page)
@@ -830,7 +824,6 @@ func (s *Server) buildMonitorFormPage(r *http.Request, auth model.AuthInfo, moni
 		pageData:   data,
 		IsEdit:     monitorID > 0,
 		Type:       monitorType,
-		TypeLabel:  s.typeLabel(data.I18n, monitorType),
 		TypeShort:  monitorTypeShortLabel(data.I18n, monitorType),
 		Action:     action,
 		CancelURL:  cancelURL,
@@ -857,7 +850,6 @@ func (s *Server) buildMonitorDetailPage(r *http.Request, auth model.AuthInfo, mo
 	view := monitorDetailView{
 		ID:                monitor.ID,
 		Name:              monitor.Name,
-		TypeLabel:         s.typeLabel(translator, monitor.Type),
 		TypeShort:         monitorTypeShortLabel(translator, monitor.Type),
 		Target:            s.monitorTarget(translator, monitor),
 		IsPush:            monitor.Type == model.MonitorTypePush,

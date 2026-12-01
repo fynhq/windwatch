@@ -169,27 +169,20 @@
     }
   }
 
-  function initEventDialog() {
-    var dialog = document.querySelector("[data-event-dialog]");
+  function initDetailDialog(config) {
+    var dialog = document.querySelector(config.dialogSelector);
     if (!dialog || typeof dialog.showModal !== "function") {
       return;
     }
     var fields = {};
-    var nodes = dialog.querySelectorAll("[data-event-field]");
+    var nodes = dialog.querySelectorAll(config.fieldSelector);
     for (var i = 0; i < nodes.length; i++) {
-      fields[nodes[i].getAttribute("data-event-field")] = nodes[i];
+      fields[nodes[i].getAttribute(config.fieldAttribute)] = nodes[i];
     }
-    var triggers = document.querySelectorAll("[data-event-detail]");
+    var triggers = document.querySelectorAll(config.triggerSelector);
     for (var j = 0; j < triggers.length; j++) {
       triggers[j].addEventListener("click", function () {
-        var values = {
-          monitor: this.getAttribute("data-event-monitor"),
-          type: this.getAttribute("data-event-type"),
-          started: this.getAttribute("data-event-started"),
-          ended: this.getAttribute("data-event-ended"),
-          duration: this.getAttribute("data-event-duration"),
-          message: this.getAttribute("data-event-message")
-        };
+        var values = config.values(this);
         for (var key in values) {
           if (Object.prototype.hasOwnProperty.call(fields, key)) {
             fields[key].textContent = values[key] || "\u2014";
@@ -200,35 +193,42 @@
     }
   }
 
+  function initEventDialog() {
+    initDetailDialog({
+      dialogSelector: "[data-event-dialog]",
+      fieldSelector: "[data-event-field]",
+      fieldAttribute: "data-event-field",
+      triggerSelector: "[data-event-detail]",
+      values: function (trigger) {
+        return {
+          monitor: trigger.getAttribute("data-event-monitor"),
+          type: trigger.getAttribute("data-event-type"),
+          started: trigger.getAttribute("data-event-started"),
+          ended: trigger.getAttribute("data-event-ended"),
+          duration: trigger.getAttribute("data-event-duration"),
+          message: trigger.getAttribute("data-event-message")
+        };
+      }
+    });
+  }
+
   function initNotificationContentDialog() {
-    var dialog = document.querySelector("[data-notification-content-dialog]");
-    if (!dialog || typeof dialog.showModal !== "function") {
-      return;
-    }
-    var fields = {};
-    var nodes = dialog.querySelectorAll("[data-notification-content-field]");
-    for (var i = 0; i < nodes.length; i++) {
-      fields[nodes[i].getAttribute("data-notification-content-field")] = nodes[i];
-    }
-    var triggers = document.querySelectorAll("[data-notification-content]");
-    for (var j = 0; j < triggers.length; j++) {
-      triggers[j].addEventListener("click", function () {
-        var meta = [this.getAttribute("data-time"), this.getAttribute("data-status")]
+    initDetailDialog({
+      dialogSelector: "[data-notification-content-dialog]",
+      fieldSelector: "[data-notification-content-field]",
+      fieldAttribute: "data-notification-content-field",
+      triggerSelector: "[data-notification-content]",
+      values: function (trigger) {
+        var meta = [trigger.getAttribute("data-time"), trigger.getAttribute("data-status")]
           .filter(function (value) { return value; })
           .join(" \u00b7 ");
-        var values = {
-          channel: this.getAttribute("data-channel"),
+        return {
+          channel: trigger.getAttribute("data-channel"),
           meta: meta,
-          payload: this.getAttribute("data-payload")
+          payload: trigger.getAttribute("data-payload")
         };
-        for (var key in values) {
-          if (Object.prototype.hasOwnProperty.call(fields, key)) {
-            fields[key].textContent = values[key] || "\u2014";
-          }
-        }
-        dialog.showModal();
-      });
-    }
+      }
+    });
   }
 
   function initHistoryTabs() {
@@ -337,55 +337,56 @@
     return statuses;
   }
 
-  function setFilterButtons(buttons, active) {
+  function setFilterButtons(buttons, attribute, active) {
     for (var i = 0; i < buttons.length; i++) {
       var button = buttons[i];
-      var selected = button.getAttribute("data-monitor-filter") === active ||
-        button.getAttribute("data-event-filter") === active;
+      var selected = button.getAttribute(attribute) === active;
       button.classList.toggle("is-active", selected);
       button.setAttribute("aria-pressed", selected ? "true" : "false");
       button.disabled = false;
     }
   }
 
-  function initMonitorFilters() {
-    var toolbar = document.querySelector("[data-dashboard-toolbar]");
+  function initFilterView(config) {
+    var toolbar = document.querySelector(config.toolbarSelector);
     if (!toolbar) {
       return;
     }
-    var cards = Array.prototype.slice.call(document.querySelectorAll("[data-monitor-card]"));
-    var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-monitor-filter]"));
-    var search = toolbar.querySelector("[data-monitor-search]");
-    var result = toolbar.querySelector("[data-monitor-result]");
-    var empty = document.querySelector("[data-monitor-empty]");
+    var items = Array.prototype.slice.call(document.querySelectorAll(config.itemSelector));
+    var buttons = Array.prototype.slice.call(toolbar.querySelectorAll(config.buttonSelector));
+    var search = toolbar.querySelector(config.searchSelector);
+    var result = toolbar.querySelector(config.resultSelector);
+    var empty = document.querySelector(config.emptySelector);
     var clear = empty ? empty.querySelector("[data-clear-filters]") : null;
-    if (cards.length === 0) {
-      toolbar.hidden = true;
+    if (items.length === 0) {
+      if (config.hideWhenEmpty) {
+        toolbar.hidden = true;
+      }
       return;
     }
-    toolbar.hidden = false;
+    if (config.hideWhenEmpty) {
+      toolbar.hidden = false;
+    }
     if (buttons.length === 0) {
       return;
     }
-    var state = storageGet("windwatch.dashboard.filter") || "all";
-    var query = storageGet("windwatch.dashboard.q") || "";
+    var state = storageGet(config.storageKey + ".filter") || "all";
+    var query = storageGet(config.storageKey + ".q") || "";
 
     function apply() {
       var visible = 0;
-      for (var i = 0; i < cards.length; i++) {
-        var card = cards[i];
-        var matchStatus = state === "all" || card.getAttribute("data-status") === state;
-        var haystack = (card.getAttribute("data-search") || "").toLowerCase();
-        var matchQuery = !query || haystack.indexOf(query) !== -1;
-        var match = matchStatus && matchQuery;
-        card.hidden = !match;
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        var haystack = (item.getAttribute("data-search") || "").toLowerCase();
+        var match = config.matches(state, item) && (!query || haystack.indexOf(query) !== -1);
+        item.hidden = !match;
         if (match) {
           visible++;
         }
       }
-      setFilterButtons(buttons, state);
+      setFilterButtons(buttons, config.buttonAttribute, state);
       if (result) {
-        result.textContent = formatShowing(result.getAttribute("data-result-template"), visible, cards.length);
+        result.textContent = formatShowing(result.getAttribute("data-result-template"), visible, items.length);
         result.hidden = state === "all" && !query;
       }
       if (empty) {
@@ -395,8 +396,8 @@
 
     for (var i = 0; i < buttons.length; i++) {
       buttons[i].addEventListener("click", function () {
-        state = this.getAttribute("data-monitor-filter");
-        storageSet("windwatch.dashboard.filter", state);
+        state = this.getAttribute(config.buttonAttribute);
+        storageSet(config.storageKey + ".filter", state);
         apply();
       });
     }
@@ -405,7 +406,7 @@
       search.value = query;
       search.addEventListener("input", function () {
         query = this.value.trim().toLowerCase();
-        storageSet("windwatch.dashboard.q", query);
+        storageSet(config.storageKey + ".q", query);
         apply();
       });
     }
@@ -413,8 +414,8 @@
       clear.addEventListener("click", function () {
         state = "all";
         query = "";
-        storageSet("windwatch.dashboard.filter", state);
-        storageSet("windwatch.dashboard.q", query);
+        storageSet(config.storageKey + ".filter", state);
+        storageSet(config.storageKey + ".q", query);
         if (search) {
           search.value = "";
         }
@@ -427,83 +428,42 @@
     apply();
   }
 
-  function initEventFilters() {
-    var toolbar = document.querySelector("[data-events-toolbar]");
-    if (!toolbar) {
-      return;
-    }
-    var rows = Array.prototype.slice.call(document.querySelectorAll("[data-event-row]"));
-    var buttons = Array.prototype.slice.call(toolbar.querySelectorAll("[data-event-filter]"));
-    var search = toolbar.querySelector("[data-event-search]");
-    var result = toolbar.querySelector("[data-events-result]");
-    var empty = document.querySelector("[data-events-empty]");
-    var clear = empty ? empty.querySelector("[data-clear-filters]") : null;
-    var state = storageGet("windwatch.events.filter") || "all";
-    var query = storageGet("windwatch.events.q") || "";
-    if (rows.length === 0 || buttons.length === 0) {
-      return;
-    }
+  function initMonitorFilters() {
+    initFilterView({
+      toolbarSelector: "[data-dashboard-toolbar]",
+      itemSelector: "[data-monitor-card]",
+      buttonSelector: "[data-monitor-filter]",
+      buttonAttribute: "data-monitor-filter",
+      searchSelector: "[data-monitor-search]",
+      resultSelector: "[data-monitor-result]",
+      emptySelector: "[data-monitor-empty]",
+      storageKey: "windwatch.dashboard",
+      hideWhenEmpty: true,
+      matches: function (state, card) {
+        return state === "all" || card.getAttribute("data-status") === state;
+      }
+    });
+  }
 
-    function apply() {
-      var visible = 0;
-      for (var i = 0; i < rows.length; i++) {
-        var row = rows[i];
+  function initEventFilters() {
+    initFilterView({
+      toolbarSelector: "[data-events-toolbar]",
+      itemSelector: "[data-event-row]",
+      buttonSelector: "[data-event-filter]",
+      buttonAttribute: "data-event-filter",
+      searchSelector: "[data-event-search]",
+      resultSelector: "[data-events-result]",
+      emptySelector: "[data-events-empty]",
+      storageKey: "windwatch.events",
+      matches: function (state, row) {
         var type = row.getAttribute("data-event-type") || "";
         var ongoing = row.getAttribute("data-event-ongoing") === "true";
-        var matchType = state === "all" ||
+        return state === "all" ||
           (state === "down" && type === "status-down") ||
           (state === "up" && type === "status-up") ||
           (state === "ongoing" && ongoing);
-        var haystack = (row.getAttribute("data-search") || "").toLowerCase();
-        var matchQuery = !query || haystack.indexOf(query) !== -1;
-        var match = matchType && matchQuery;
-        row.hidden = !match;
-        if (match) {
-          visible++;
-        }
       }
-      setFilterButtons(buttons, state);
-      if (result) {
-        result.textContent = formatShowing(result.getAttribute("data-result-template"), visible, rows.length);
-        result.hidden = state === "all" && !query;
-      }
-      if (empty) {
-        empty.hidden = visible !== 0;
-      }
-    }
-
-    for (var i = 0; i < buttons.length; i++) {
-      buttons[i].addEventListener("click", function () {
-        state = this.getAttribute("data-event-filter");
-        storageSet("windwatch.events.filter", state);
-        apply();
-      });
-    }
-    if (search) {
-      search.disabled = false;
-      search.value = query;
-      search.addEventListener("input", function () {
-        query = this.value.trim().toLowerCase();
-        storageSet("windwatch.events.q", query);
-        apply();
-      });
-    }
-    if (clear) {
-      clear.addEventListener("click", function () {
-        state = "all";
-        query = "";
-        storageSet("windwatch.events.filter", state);
-        storageSet("windwatch.events.q", query);
-        if (search) {
-          search.value = "";
-        }
-        apply();
-        if (search) {
-          search.focus();
-        }
-      });
-    }
-    apply();
+    });
   }
 
   function initAutoRefresh() {

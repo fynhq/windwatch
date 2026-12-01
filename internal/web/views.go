@@ -14,7 +14,6 @@ import (
 type pageData struct {
 	I18n            *i18n.Translator
 	Title           string
-	Path            string
 	LanguageNext    string
 	Version         string
 	AssetVersion    string
@@ -89,7 +88,6 @@ func (s *Server) newPage(r *http.Request, titleKey string) pageData {
 	return pageData{
 		I18n:         translator,
 		Title:        translator.T(titleKey),
-		Path:         r.URL.Path,
 		LanguageNext: languageNext,
 		Version:      s.version,
 		AssetVersion: s.assetVersion,

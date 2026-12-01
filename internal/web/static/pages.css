@@ -628,12 +628,6 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 760px) {
-  .text-button {
-    min-height: 32px;
-  }
-}
-
 .status-dot {
   display: inline-block;
   width: 8px;
@@ -1880,10 +1874,6 @@
 
   .detail-metric {
     padding: 13px 14px;
-  }
-
-  .detail-metric:last-child {
-    grid-column: span 2;
   }
 
   .detail-metric strong {

@@ -11,20 +11,14 @@ import (
 	"github.com/fynhq/windwatch/internal/store"
 )
 
-type settingsSectionPage struct {
-	pageData
-	SectionTitle string
-	SectionIntro string
-}
-
 type generalSettingsPage struct {
-	settingsSectionPage
+	pageData
 	Timezone        string
 	TimezoneOptions []timezoneOption
 }
 
 type publicSettingsPage struct {
-	settingsSectionPage
+	pageData
 	PublicStatus        publicStatusFormValues
 	PublicStatusURL     string
 	PublicMonitorGroups []publicMonitorGroup
@@ -137,15 +131,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request, auth mod
 	}
 }
 
-func (s *Server) newSettingsSectionPage(r *http.Request, auth model.AuthInfo, section string) settingsSectionPage {
-	titleKey, introKey := settingsSectionLocaleKeys(section)
-	data := s.authenticatedPage(r, auth, titleKey)
+func (s *Server) newSettingsSectionPage(r *http.Request, auth model.AuthInfo, section string) pageData {
+	data := s.authenticatedPage(r, auth, settingsSectionTitleKey(section))
 	data.ActiveNav = "settings"
-	return settingsSectionPage{
-		pageData:     data,
-		SectionTitle: data.I18n.T(titleKey),
-		SectionIntro: data.I18n.T(introKey),
-	}
+	return data
 }
 
 func (s *Server) loadGeneralSettingsPage(r *http.Request, auth model.AuthInfo) (generalSettingsPage, error) {
@@ -159,9 +148,9 @@ func (s *Server) loadGeneralSettingsPage(r *http.Request, auth model.AuthInfo) (
 		timezone = model.DefaultTimezone
 	}
 	return generalSettingsPage{
-		settingsSectionPage: base,
-		Timezone:            timezone,
-		TimezoneOptions:     buildTimezoneOptions(timezone, s.now()),
+		pageData:        base,
+		Timezone:        timezone,
+		TimezoneOptions: buildTimezoneOptions(timezone, s.now()),
 	}, nil
 }
 
@@ -191,7 +180,7 @@ func (s *Server) loadPublicSettingsPage(r *http.Request, auth model.AuthInfo) (p
 		})
 	}
 	return publicSettingsPage{
-		settingsSectionPage: base,
+		pageData:            base,
 		PublicStatus:        publicStatus,
 		PublicStatusURL:     s.requestScheme(r) + "://" + s.requestHost(r) + "/status",
 		PublicMonitorGroups: groupPublicMonitorOptions(base.I18n, options),
@@ -202,23 +191,22 @@ type settingsSectionDefinition struct {
 	Name       string
 	PathPrefix string
 	TitleKey   string
-	IntroKey   string
 }
 
 var settingsSections = []settingsSectionDefinition{
-	{Name: "public", PathPrefix: "/settings/public", TitleKey: "settings.navPublic", IntroKey: "settings.publicStatusIntro"},
-	{Name: "notifications", PathPrefix: "/settings/notifications", TitleKey: "settings.navNotifications", IntroKey: "notification.intro"},
-	{Name: "logs", PathPrefix: "/settings/logs", TitleKey: "settings.navLogs", IntroKey: "settings.logsIntro"},
-	{Name: "proxies", PathPrefix: "/settings/proxies", TitleKey: "settings.navProxies", IntroKey: "proxy.listHint"},
+	{Name: "public", PathPrefix: "/settings/public", TitleKey: "settings.navPublic"},
+	{Name: "notifications", PathPrefix: "/settings/notifications", TitleKey: "settings.navNotifications"},
+	{Name: "logs", PathPrefix: "/settings/logs", TitleKey: "settings.navLogs"},
+	{Name: "proxies", PathPrefix: "/settings/proxies", TitleKey: "settings.navProxies"},
 }
 
-func settingsSectionLocaleKeys(section string) (titleKey, introKey string) {
+func settingsSectionTitleKey(section string) string {
 	for _, definition := range settingsSections {
 		if definition.Name == section {
-			return definition.TitleKey, definition.IntroKey
+			return definition.TitleKey
 		}
 	}
-	return "settings.navGeneral", "settings.systemIntro"
+	return "settings.navGeneral"
 }
 
 func (s *Server) handleTimezoneSave(w http.ResponseWriter, r *http.Request, auth model.AuthInfo) {

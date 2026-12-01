@@ -15,7 +15,7 @@ func TestPasswordHashAndVerify(t *testing.T) {
 		t.Fatal("password was not hashed")
 	}
 
-	ok, err := VerifyPassword(hash, "correct horse battery staple")
+	ok, err := VerifyPasswordContext(context.Background(), hash, "correct horse battery staple")
 	if err != nil {
 		t.Fatalf("VerifyPassword: %v", err)
 	}
@@ -23,7 +23,7 @@ func TestPasswordHashAndVerify(t *testing.T) {
 		t.Fatal("expected password to match")
 	}
 
-	ok, err = VerifyPassword(hash, "wrong password")
+	ok, err = VerifyPasswordContext(context.Background(), hash, "wrong password")
 	if err != nil {
 		t.Fatalf("VerifyPassword wrong: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestPasswordHashingQueueIsBoundedAndCancelable(t *testing.T) {
 
 func TestVerifyPasswordRejectsMalformedHash(t *testing.T) {
 	for _, encoded := range []string{"", "plain", "$argon2id$v=19$m=19456,t=2,p=1$bad"} {
-		if _, err := VerifyPassword(encoded, "password"); err == nil {
+		if _, err := VerifyPasswordContext(context.Background(), encoded, "password"); err == nil {
 			t.Fatalf("expected malformed hash error for %q", encoded)
 		}
 	}

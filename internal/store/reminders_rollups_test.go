@@ -76,8 +76,8 @@ func TestReminderStateRoundTrip(t *testing.T) {
 		MonitorID: id, Kind: "down", StatusSince: now, ContextKey: "",
 		SentCount: 1, NextAt: now.Add(30 * time.Minute),
 	}
-	if err := st.SaveReminderState(t.Context(), state, now); err != nil {
-		t.Fatalf("SaveReminderState: %v", err)
+	if err := saveReminderState(t.Context(), st.db, state, now); err != nil {
+		t.Fatalf("saveReminderState: %v", err)
 	}
 	loaded, found, err := st.ReminderState(t.Context(), id, "down")
 	if err != nil || !found {

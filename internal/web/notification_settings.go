@@ -30,7 +30,6 @@ type notificationChannelFormValues struct {
 type notificationChannelRow struct {
 	ID            int64
 	Name          string
-	Type          model.NotificationChannelType
 	TypeLabel     string
 	LanguageLabel string
 	Target        string
@@ -52,7 +51,7 @@ type notificationLogRow struct {
 }
 
 type notificationSettingsPage struct {
-	settingsSectionPage
+	pageData
 	Proxies                  []proxyOption
 	Channels                 []notificationChannelRow
 	ChannelForm              notificationChannelFormValues
@@ -64,7 +63,7 @@ type notificationSettingsPage struct {
 }
 
 type logSettingsPage struct {
-	settingsSectionPage
+	pageData
 	NotificationLogs []notificationLogRow
 }
 
@@ -110,7 +109,6 @@ func (s *Server) loadNotificationSettingsPage(r *http.Request, auth model.AuthIn
 		row := notificationChannelRow{
 			ID:            channel.ID,
 			Name:          channel.Name,
-			Type:          channel.Type,
 			TypeLabel:     notificationChannelTypeLabel(base.I18n, channel.Type),
 			LanguageLabel: notificationLanguageLabel(base.I18n, channel.ResolvedLanguage()),
 			Target:        channel.NotificationTarget(),
@@ -128,9 +126,9 @@ func (s *Server) loadNotificationSettingsPage(r *http.Request, auth model.AuthIn
 		channelRows = append(channelRows, row)
 	}
 	return notificationSettingsPage{
-		settingsSectionPage: base,
-		Proxies:             proxyOptions(proxies),
-		Channels:            channelRows,
+		pageData: base,
+		Proxies:  proxyOptions(proxies),
+		Channels: channelRows,
 		ChannelForm: notificationChannelFormValues{
 			Type:          model.NotificationChannelTelegram,
 			Language:      model.NotificationLanguageZH,
@@ -180,7 +178,7 @@ func (s *Server) loadLogSettingsPage(r *http.Request, auth model.AuthInfo) (logS
 			Payload:     payload,
 		})
 	}
-	return logSettingsPage{settingsSectionPage: base, NotificationLogs: logRows}, nil
+	return logSettingsPage{pageData: base, NotificationLogs: logRows}, nil
 }
 
 func (s *Server) handleNotificationTest(w http.ResponseWriter, r *http.Request, auth model.AuthInfo) {

@@ -78,10 +78,6 @@ func HashPasswordContext(ctx context.Context, password string) (string, error) {
 	), nil
 }
 
-func VerifyPassword(encoded, password string) (bool, error) {
-	return VerifyPasswordContext(context.Background(), encoded, password)
-}
-
 func VerifyPasswordContext(ctx context.Context, encoded, password string) (bool, error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
@@ -129,10 +125,6 @@ func VerifyPasswordContext(ctx context.Context, encoded, password string) (bool,
 	actual := argon2.IDKey([]byte(password), salt, iterations, memory, parallelism, uint32(len(expected)))
 	release()
 	return subtle.ConstantTimeCompare(expected, actual) == 1, nil
-}
-
-func VerifyDummyPassword(password string) error {
-	return VerifyDummyPasswordContext(context.Background(), password)
 }
 
 func VerifyDummyPasswordContext(ctx context.Context, password string) error {

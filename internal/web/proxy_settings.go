@@ -45,7 +45,7 @@ func proxyOptions(proxies []model.Proxy) []proxyOption {
 }
 
 type proxySettingsPage struct {
-	settingsSectionPage
+	pageData
 	Proxies          []proxyOption
 	ProxyForm        proxyFormValues
 	ProxyFormOpen    bool
@@ -63,11 +63,11 @@ func (s *Server) loadProxySettingsPage(r *http.Request, auth model.AuthInfo) (pr
 		return proxySettingsPage{}, err
 	}
 	return proxySettingsPage{
-		settingsSectionPage: base,
-		Proxies:             proxyOptions(proxies),
-		ProxyFormAction:     "/settings/proxies",
-		ProxyTestAction:     "/settings/proxies/test",
-		ProxyTypeOptions:    []model.ProxyType{model.ProxyHTTP, model.ProxySOCKS5},
+		pageData:         base,
+		Proxies:          proxyOptions(proxies),
+		ProxyFormAction:  "/settings/proxies",
+		ProxyTestAction:  "/settings/proxies/test",
+		ProxyTypeOptions: []model.ProxyType{model.ProxyHTTP, model.ProxySOCKS5},
 	}, nil
 }
 

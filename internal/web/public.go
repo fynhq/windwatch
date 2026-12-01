@@ -329,7 +329,7 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	now := s.now().UTC()
 	data := s.newPage(r, "public.titleDefault")
 	data.PublicView = true
-	data.Path = "/status"
+
 	data.AutoRefresh = true
 	data.Location = model.TimezoneFromSettings(values)
 	title := status.Title
@@ -377,7 +377,7 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, publicMonitorRow{
 			Name:        monitor.Name,
-			TypeLabel:   s.typeLabel(data.I18n, monitor.Type),
+			TypeLabel:   monitorTypeLabel(data.I18n, monitor.Type),
 			StatusClass: statusClass(monitor.Enabled, monitor.State.Status),
 			StatusLabel: label,
 			Uptime24:    formatPercent(stats24.Up+stats24.Warning, stats24.Total),
