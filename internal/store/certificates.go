@@ -64,7 +64,9 @@ func (s *Store) LatestCertificate(ctx context.Context, monitorID int64) (model.C
 	if err != nil {
 		return model.CertificateInfo{}, fmt.Errorf("get latest certificate: %w", err)
 	}
-	_ = json.Unmarshal([]byte(sansJSON), &info.SANs)
+	if err := json.Unmarshal([]byte(sansJSON), &info.SANs); err != nil {
+		return model.CertificateInfo{}, fmt.Errorf("decode certificate SANs: %w", err)
+	}
 	if notBefore.Valid {
 		info.NotBefore = time.UnixMilli(notBefore.Int64).UTC()
 	}

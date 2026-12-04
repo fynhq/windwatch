@@ -266,4 +266,10 @@ func TestCertificateInfo(t *testing.T) {
 	if err != nil || latest.Fingerprint != "fp" || latest.NotAfter.IsZero() {
 		t.Fatalf("LatestCertificate=%+v err=%v", latest, err)
 	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE cert_info SET sans_json = 'not-json' WHERE fingerprint = 'fp'`); err != nil {
+		t.Fatalf("corrupt certificate SANs: %v", err)
+	}
+	if _, err := st.LatestCertificate(ctx, id); err == nil {
+		t.Fatal("LatestCertificate accepted corrupt SAN data")
+	}
 }
