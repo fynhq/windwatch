@@ -161,13 +161,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 	response, err := client.Do(req)
 	if err != nil {
 		kind, message := classifyError(err)
-		return model.CheckResult{
-			Success:      false,
-			Latency:      time.Since(start),
-			ErrorKind:    kind,
-			ErrorMessage: message,
-			MetaJSON:     "{}",
-		}, nil
+		return failureAt(kind, message, start), nil
 	}
 	defer response.Body.Close()
 

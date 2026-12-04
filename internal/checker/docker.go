@@ -109,13 +109,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 	start := time.Now()
 	version, err := d.getAPIVersion(ctx)
 	if err != nil {
-		return model.CheckResult{
-			Success:      false,
-			Latency:      time.Since(start),
-			ErrorKind:    model.ErrorKindDockerUnavailable,
-			ErrorMessage: truncateMessage(err.Error()),
-			MetaJSON:     "{}",
-		}, nil
+		return failureAt(model.ErrorKindDockerUnavailable, err.Error(), start), nil
 	}
 
 	container := strings.TrimSpace(monitor.Docker.Container)
@@ -131,13 +125,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 		}
 	}
 	if err != nil {
-		return model.CheckResult{
-			Success:      false,
-			Latency:      time.Since(start),
-			ErrorKind:    model.ErrorKindDockerUnavailable,
-			ErrorMessage: truncateMessage(err.Error()),
-			MetaJSON:     "{}",
-		}, nil
+		return failureAt(model.ErrorKindDockerUnavailable, err.Error(), start), nil
 	}
 	meta := dockerMeta{
 		APIVersion:   version,
@@ -235,6 +223,12 @@ func (d *dockerChecker) getAPIVersion(ctx context.Context) (string, error) {
 	defer d.versionMu.Unlock()
 	if d.apiVersion != "" {
 		return d.apiVersion, nil
+	}
+	if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		return "", err
 	}
 	if err != nil {
 		d.versionErr = fmt.Errorf("query Docker version: %w", err)

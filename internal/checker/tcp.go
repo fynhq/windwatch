@@ -32,22 +32,10 @@ func (tcpChecker) Check(ctx context.Context, request Request) (model.CheckResult
 	connection, err := dialContext(ctx, "tcp", address)
 	if err != nil {
 		kind, message := classifyError(err)
-		return model.CheckResult{
-			Success:      false,
-			Latency:      time.Since(start),
-			ErrorKind:    kind,
-			ErrorMessage: message,
-			MetaJSON:     "{}",
-		}, nil
+		return failureAt(kind, message, start), nil
 	}
 	if err := connection.Close(); err != nil {
-		return model.CheckResult{
-			Success:      false,
-			Latency:      time.Since(start),
-			ErrorKind:    model.ErrorKindNetwork,
-			ErrorMessage: truncateMessage(err.Error()),
-			MetaJSON:     "{}",
-		}, nil
+		return failureAt(model.ErrorKindNetwork, err.Error(), start), nil
 	}
 	return model.CheckResult{
 		Success:  true,

@@ -3,6 +3,7 @@ package checker
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
 	"github.com/fynhq/windwatch/internal/proxy"
@@ -55,4 +56,10 @@ func failure(kind, message string) model.CheckResult {
 		ErrorMessage: truncateMessage(message),
 		MetaJSON:     "{}",
 	}
+}
+
+func failureAt(kind, message string, started time.Time) model.CheckResult {
+	result := failure(kind, message)
+	result.Latency = time.Since(started)
+	return result
 }
