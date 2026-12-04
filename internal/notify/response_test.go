@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,44 @@ func TestWebhookReadErrorClassification(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
 		t.Fatalf("webhook read error was not retained: %v", err)
+	}
+}
+
+func TestTelegramServerErrorsAreRetryable(t *testing.T) {
+	service, _ := testNotifyService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	service.telegramBaseURL = server.URL
+
+	err := service.postTelegram(context.Background(), server.Client(), "token", "123", "text")
+	if err == nil {
+		t.Fatal("expected Telegram server error")
+	}
+	var permanent permanentError
+	if errors.As(err, &permanent) {
+		t.Fatalf("5xx error marked permanent: %v", err)
+	}
+}
+
+func TestTelegramTimeoutIsRetryable(t *testing.T) {
+	service, _ := testNotifyService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	service.telegramBaseURL = server.URL
+
+	client := &http.Client{Timeout: 20 * time.Millisecond}
+	err := service.postTelegram(context.Background(), client, "token", "123", "text")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout error = %v, want context deadline exceeded", err)
+	}
+	var permanent permanentError
+	if errors.As(err, &permanent) {
+		t.Fatalf("timeout error marked permanent: %v", err)
 	}
 }
 
