@@ -11,6 +11,13 @@ import (
 
 const HalfHourlyResolutionSeconds = 1800
 
+func averageLatency(total int, latencySum int64) time.Duration {
+	if total <= 0 {
+		return 0
+	}
+	return time.Duration(latencySum/int64(total)) * time.Millisecond
+}
+
 func (s *Store) AggregateHalfHourlyRollups(ctx context.Context, since, before, now time.Time) error {
 	bucket := time.Duration(HalfHourlyResolutionSeconds) * time.Second
 	since = since.UTC().Truncate(bucket)
@@ -101,9 +108,7 @@ func (s *Store) RollupStatsForMonitors(ctx context.Context, monitorIDs []int64, 
 			return nil, fmt.Errorf("scan rollup stats: %w", err)
 		}
 		stats.LatencySumMs = latencySum
-		if stats.Total > 0 {
-			stats.AvgLatency = time.Duration(latencySum/int64(stats.Total)) * time.Millisecond
-		}
+		stats.AvgLatency = averageLatency(stats.Total, latencySum)
 		result[monitorID] = stats
 	}
 	if err := rows.Err(); err != nil {
@@ -192,9 +197,7 @@ func mergeUptimeStats(target map[int64]model.UptimeStats, monitorID int64, sourc
 	current.Warning += source.Warning
 	current.Down += source.Down
 	current.LatencySumMs += source.LatencySumMs
-	if current.Total > 0 {
-		current.AvgLatency = time.Duration(current.LatencySumMs/int64(current.Total)) * time.Millisecond
-	}
+	current.AvgLatency = averageLatency(current.Total, current.LatencySumMs)
 	target[monitorID] = current
 }
 
@@ -233,7 +236,7 @@ func (s *Store) DailyBucketsForMonitors(ctx context.Context, monitorIDs []int64,
 			return
 		}
 		if current.Total > 0 {
-			current.AvgLatency = time.Duration(latencySum/int64(current.Total)) * time.Millisecond
+			current.AvgLatency = averageLatency(current.Total, latencySum)
 			result[currentMonitor] = append(result[currentMonitor], current)
 		}
 		haveCurrent = false

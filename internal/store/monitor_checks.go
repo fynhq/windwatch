@@ -414,9 +414,7 @@ func (s *Store) uptimeStatsForMonitors(ctx context.Context, monitorIDs []int64, 
 			return nil, fmt.Errorf("scan uptime stats: %w", err)
 		}
 		stats.LatencySumMs = latencySum
-		if stats.Total > 0 {
-			stats.AvgLatency = time.Duration(latencySum/int64(stats.Total)) * time.Millisecond
-		}
+		stats.AvgLatency = averageLatency(stats.Total, latencySum)
 		result[monitorID] = stats
 	}
 	if err := rows.Err(); err != nil {
