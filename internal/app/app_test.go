@@ -1,18 +1,23 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fynhq/windwatch/internal/config"
+	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/store"
 )
 
 func testConfig(dataDir string) config.Config {
@@ -97,6 +102,88 @@ func TestRunReportsListenFailure(t *testing.T) {
 	err = application.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "listen") {
 		t.Fatalf("Run error = %v, want listen failure", err)
+	}
+}
+
+func TestRunBindsBeforeStartingBackgroundTasks(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(filepath.Join(dataDir, "windwatch.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	var hits atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	channel := model.NotificationChannel{
+		Name: "Startup hook", Type: model.NotificationChannelWebhook, Enabled: true,
+		WebhookURL: receiver.URL,
+	}
+	channelID, err := st.CreateNotificationChannel(t.Context(), channel, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("CreateNotificationChannel: %v", err)
+	}
+	channel.ID = channelID
+	if claimed, _, err := st.ClaimNotificationID(
+		t.Context(), "startup:pending", string(channel.Type), channel.ID, channel.Name,
+		channel.WebhookRetryTarget(), `{"event":"down"}`, "Example", time.Now().UTC(),
+	); err != nil || !claimed {
+		t.Fatalf("ClaimNotificationID claimed=%v err=%v", claimed, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	reservation, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve address: %v", err)
+	}
+	defer reservation.Close()
+	cfg := testConfig(dataDir)
+	cfg.Addr = reservation.Addr().String()
+	application, err := New(cfg, testLogger())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := application.Run(context.Background()); err == nil {
+		t.Fatal("Run accepted an occupied address")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if hits.Load() != 0 {
+		t.Fatalf("background tasks sent %d notifications before listen failure", hits.Load())
+	}
+}
+
+func TestNewWarnsWhenSecretKeyIsRecreated(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(filepath.Join(dataDir, "windwatch.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if _, err := st.CreateFirstAdmin(t.Context(), "admin", "hash", time.Now().UTC()); err != nil {
+		t.Fatalf("CreateFirstAdmin: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	application, err := New(testConfig(dataDir), logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = application.store.Close() }()
+	if !strings.Contains(logs.String(), "secret key was missing") {
+		t.Fatalf("logs did not warn about recreated secret key: %s", logs.String())
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,6 +58,88 @@ func checkNowEventually(t *testing.T, s *Scheduler, monitorID int64) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("CheckNow was busy until timeout")
+}
+
+func TestCheckNowRejectsInactiveMonitor(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "inactive.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	id, err := st.CreateMonitor(t.Context(), schedulerTestMonitor("https://example.com"), time.Now().UTC())
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	s := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		s.Wait()
+	})
+	if err := s.CheckNow(id); err != ErrMonitorInactive {
+		t.Fatalf("CheckNow error = %v, want ErrMonitorInactive", err)
+	}
+}
+
+func TestCheckNowUsesRunnerContext(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "manual-cancel.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	var startedOnce, canceledOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		startedOnce.Do(func() { close(started) })
+		<-r.Context().Done()
+		canceledOnce.Do(func() { close(canceled) })
+	}))
+	defer server.Close()
+
+	monitor := schedulerTestMonitor(server.URL)
+	monitor.Enabled = true
+	id, err := st.CreateMonitor(t.Context(), monitor, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	s := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		s.Wait()
+	})
+
+	if err := s.CheckNow(id); err != nil {
+		t.Fatalf("CheckNow: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("manual check did not reach the target")
+	}
+	if err := s.Reload(id); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reload did not cancel the manual check")
+	}
 }
 
 func TestAdvanceStateMachine(t *testing.T) {
@@ -210,7 +293,15 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	cipher, err := secret.NewCipher(key)
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	s := NewWithDependencies(st, checker.NewRegistry(), cipher, nil, logger)
 	s.now = func() time.Time { return now.Add(5 * time.Second) }
 	pushConfig, err := st.MonitorConfigByID(t.Context(), id)
 	if err != nil {
@@ -226,15 +317,6 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 		t.Fatal("push outcome was not enqueued")
 	}
 
-	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i)
-	}
-	cipher, err := secret.NewCipher(key)
-	if err != nil {
-		t.Fatalf("NewCipher: %v", err)
-	}
-	s.SetCipher(cipher)
 	encrypted, err := cipher.Encrypt("password")
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)

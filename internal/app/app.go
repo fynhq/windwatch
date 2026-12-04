@@ -59,18 +59,23 @@ func New(cfg config.Config, logger *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load translations: %w", err)
 	}
-	key, err := secret.LoadOrCreateKey(filepath.Join(cfg.DataDir, "secret.key"))
+	key, keyCreated, err := secret.LoadOrCreateKeyWithStatus(filepath.Join(cfg.DataDir, "secret.key"))
 	if err != nil {
 		return nil, fmt.Errorf("load secret key: %w", err)
+	}
+	if keyCreated {
+		if hasAdmin, lookupErr := st.HasAdmin(context.Background()); lookupErr != nil {
+			logger.Warn("check existing accounts after creating secret key", "error", lookupErr)
+		} else if hasAdmin {
+			logger.Warn("secret key was missing and has been recreated; encrypted proxy passwords and notification secrets may no longer decrypt")
+		}
 	}
 	cipher, err := secret.NewCipher(key)
 	if err != nil {
 		return nil, fmt.Errorf("create secret cipher: %w", err)
 	}
-	monitorScheduler := scheduler.New(st, checker.NewRegistry(), logger)
-	monitorScheduler.SetCipher(cipher)
 	notificationService := notify.New(st, cipher, catalogs, logger)
-	monitorScheduler.SetNotifier(notificationService)
+	monitorScheduler := scheduler.NewWithDependencies(st, checker.NewRegistry(), cipher, notificationService, logger)
 	webServer, err := web.New(st, catalogs, monitorScheduler, notificationService, cipher, cfg.TrustedProxies, logger, version.Version)
 	if err != nil {
 		return nil, fmt.Errorf("create web server: %w", err)
@@ -99,6 +104,12 @@ func New(cfg config.Config, logger *slog.Logger) (*App, error) {
 func (a *App) Run(ctx context.Context) error {
 	defer func() { _ = a.store.Close() }()
 
+	listener, err := net.Listen("tcp", a.cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", a.cfg.Addr, err)
+	}
+	defer func() { _ = listener.Close() }()
+
 	cleanupCtx, cancelCleanup := context.WithTimeout(ctx, 5*time.Second)
 	if err := a.store.DeleteExpiredSessions(cleanupCtx, time.Now().UTC()); err != nil {
 		a.log.Warn("clean expired sessions", "error", err)
@@ -120,11 +131,6 @@ func (a *App) Run(ctx context.Context) error {
 		cancelNotify()
 		a.notifier.Wait()
 	}()
-
-	listener, err := net.Listen("tcp", a.cfg.Addr)
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", a.cfg.Addr, err)
-	}
 
 	a.log.Info("windwatch starting",
 		"version", version.Version,

@@ -71,9 +71,14 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	if _, err := db.ExecContext(context.Background(), "PRAGMA journal_mode = WAL"); err != nil {
+	var journalMode string
+	if err := db.QueryRowContext(context.Background(), "PRAGMA journal_mode = WAL").Scan(&journalMode); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("enable sqlite wal: %w", err)
+	}
+	if path != ":memory:" && !strings.EqualFold(journalMode, "wal") {
+		db.Close()
+		return nil, fmt.Errorf("sqlite journal mode is %q, want wal", journalMode)
 	}
 	if err := db.Ping(); err != nil {
 		db.Close()
@@ -95,7 +100,13 @@ func Open(path string) (*Store, error) {
 		}
 	}
 	if path != ":memory:" {
-		_ = os.Chmod(path, 0o600)
+		if err := os.Chmod(path, 0o600); err != nil {
+			if readDB != nil {
+				readDB.Close()
+			}
+			db.Close()
+			return nil, fmt.Errorf("set sqlite database permissions: %w", err)
+		}
 	}
 	return &Store{db: db, readDB: readDB}, nil
 }
@@ -123,12 +134,20 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.reader().PingContext(ctx)
 }
 
-func (s *Store) CheckpointWAL(ctx context.Context) error {
-	var busy, logFrames, checkpointed int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logFrames, &checkpointed); err != nil {
-		return fmt.Errorf("checkpoint wal: %w", err)
+type WALCheckpoint struct {
+	Busy         int
+	LogFrames    int
+	Checkpointed int
+}
+
+func (s *Store) CheckpointWAL(ctx context.Context) (WALCheckpoint, error) {
+	var checkpoint WALCheckpoint
+	if err := s.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(
+		&checkpoint.Busy, &checkpoint.LogFrames, &checkpoint.Checkpointed,
+	); err != nil {
+		return WALCheckpoint{}, fmt.Errorf("checkpoint wal: %w", err)
 	}
-	return nil
+	return checkpoint, nil
 }
 
 const disableForeignKeysDirective = "-- migrate:disable-foreign-keys"

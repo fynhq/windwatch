@@ -7,9 +7,11 @@ import (
 	"time"
 )
 
+const rollupLookback = 2 * time.Hour
+
 func rollupStart(now, last time.Time, hasLast bool) time.Time {
 	if hasLast {
-		return last.Add(-30 * time.Minute)
+		return last.Add(-rollupLookback)
 	}
 	return now.Add(-rawRetention).Truncate(30 * time.Minute)
 }
@@ -62,8 +64,10 @@ func (s *Scheduler) maintain(ctx context.Context) {
 		if err := s.store.DeleteEventsBefore(ctx, now.Add(-eventRetention)); err != nil {
 			s.log.Warn("delete old events", "error", err)
 		}
-		if err := s.store.CheckpointWAL(ctx); err != nil {
+		if checkpoint, err := s.store.CheckpointWAL(ctx); err != nil {
 			s.log.Warn("checkpoint wal", "error", err)
+		} else if checkpoint.Busy != 0 {
+			s.log.Warn("wal checkpoint busy", "log_frames", checkpoint.LogFrames, "checkpointed", checkpoint.Checkpointed)
 		}
 		debug.FreeOSMemory()
 	}

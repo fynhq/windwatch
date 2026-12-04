@@ -16,8 +16,8 @@ import (
 func TestRollupStartDoesNotClampToRawRetention(t *testing.T) {
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	last := now.Add(-10 * 24 * time.Hour)
-	if got := rollupStart(now, last, true); !got.Equal(last.Add(-30 * time.Minute)) {
-		t.Fatalf("rollup start with old last bucket = %s, want %s", got, last.Add(-30*time.Minute))
+	if got := rollupStart(now, last, true); !got.Equal(last.Add(-rollupLookback)) {
+		t.Fatalf("rollup start with old last bucket = %s, want %s", got, last.Add(-rollupLookback))
 	}
 	wantFresh := now.Add(-rawRetention).Truncate(30 * time.Minute)
 	if got := rollupStart(now, time.Time{}, false); !got.Equal(wantFresh) {
@@ -237,9 +237,8 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	first := New(st, checker.NewRegistry(), logger)
 	firstSink := &fakeNotificationSink{}
-	first.SetNotifier(firstSink)
+	first := NewWithDependencies(st, checker.NewRegistry(), nil, firstSink, logger)
 	cert := &model.CertificateInfo{Fingerprint: "restart-fp", Issuer: "CA", NotAfter: now.Add(2 * time.Hour)}
 	first.apply(t.Context(), outcome{
 		monitorID: id,
@@ -254,9 +253,8 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 		t.Fatalf("MonitorByID: %v", err)
 	}
 
-	second := New(st, checker.NewRegistry(), logger)
 	secondSink := &fakeNotificationSink{}
-	second.SetNotifier(secondSink)
+	second := NewWithDependencies(st, checker.NewRegistry(), nil, secondSink, logger)
 	second.apply(t.Context(), outcome{
 		monitorID: id,
 		result:    model.CheckResult{Success: true, Certificate: cert},

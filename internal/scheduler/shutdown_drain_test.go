@@ -73,9 +73,7 @@ func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	notifier := notify.New(st, cipher, catalogs, logger)
-	s := New(st, checker.NewRegistry(), logger)
-	s.SetCipher(cipher)
-	s.SetNotifier(notifier)
+	s := NewWithDependencies(st, checker.NewRegistry(), cipher, notifier, logger)
 
 	schedulerCtx, cancelScheduler := context.WithCancel(context.Background())
 	notifyCtx, cancelNotify := context.WithCancel(context.Background())

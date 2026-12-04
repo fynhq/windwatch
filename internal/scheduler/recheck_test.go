@@ -187,6 +187,7 @@ func TestSchedulerRecheckClearsTransientFailure(t *testing.T) {
 	defer server.Close()
 
 	now := time.Now().UTC()
+	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	s.recheckDelay = 10 * time.Millisecond
 	s.recheckTimeout = 200 * time.Millisecond
 	s.now = func() time.Time { return now }
@@ -207,6 +208,9 @@ func TestSchedulerRecheckClearsTransientFailure(t *testing.T) {
 	id, err := st.CreateMonitor(t.Context(), monitor, now)
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
+	}
+	if err := s.Reload(id); err != nil {
+		t.Fatalf("Reload: %v", err)
 	}
 
 	checkNowEventually(t, s, id)
@@ -247,6 +251,7 @@ func TestSchedulerRecheckConfirmsFailure(t *testing.T) {
 	defer server.Close()
 
 	now := time.Now().UTC()
+	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	s.recheckDelay = 10 * time.Millisecond
 	s.recheckTimeout = 200 * time.Millisecond
 	s.now = func() time.Time { return now }
@@ -267,6 +272,9 @@ func TestSchedulerRecheckConfirmsFailure(t *testing.T) {
 	id, err := st.CreateMonitor(t.Context(), monitor, now)
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
+	}
+	if err := s.Reload(id); err != nil {
+		t.Fatalf("Reload: %v", err)
 	}
 
 	checkNowEventually(t, s, id)

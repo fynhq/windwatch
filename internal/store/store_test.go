@@ -157,7 +157,7 @@ func TestDeleteExpiredSessions(t *testing.T) {
 
 func TestCheckpointWAL(t *testing.T) {
 	st := newStoreTest(t)
-	if err := st.CheckpointWAL(t.Context()); err != nil {
+	if _, err := st.CheckpointWAL(t.Context()); err != nil {
 		t.Fatalf("CheckpointWAL: %v", err)
 	}
 }

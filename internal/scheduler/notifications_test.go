@@ -52,9 +52,8 @@ func newNotificationTestScheduler(t *testing.T) (*Scheduler, *store.Store, *fake
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
 	sink := &fakeNotificationSink{}
-	s.SetNotifier(sink)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, sink, logger)
 	return s, st, sink, channelID
 }
 
@@ -69,9 +68,8 @@ func TestApplyDoesNotPersistStateChangeWhenChannelLookupFails(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
 	sink := &fakeNotificationSink{}
-	s.SetNotifier(sink)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, sink, logger)
 	now := time.Now().UTC().Truncate(time.Second)
 	monitor := schedulerTestMonitor("https://example.com")
 	monitor.Enabled = true
