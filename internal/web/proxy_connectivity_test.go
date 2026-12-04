@@ -63,4 +63,19 @@ func TestProxyConnectivityTest(t *testing.T) {
 	if !strings.Contains(body, unreachable) {
 		t.Fatalf("proxy test detail missing: %s", body)
 	}
+
+	response, err = client.PostForm(testServer.URL+"/settings/proxies/test", url.Values{
+		"csrf_token": {csrf},
+		"name":       {"Invalid port"},
+		"type":       {"http"},
+		"address":    {"127.0.0.1:abc"},
+	})
+	if err != nil {
+		t.Fatalf("POST invalid proxy test: %v", err)
+	}
+	body = readResponseBody(t, response)
+	if response.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(body, "Proxy address must be host:port with a valid port.") {
+		t.Fatalf("invalid proxy test status=%d body=%s", response.StatusCode, body)
+	}
 }

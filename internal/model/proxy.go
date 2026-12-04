@@ -34,20 +34,31 @@ var (
 	ErrProxyAddress = errors.New("invalid proxy address")
 )
 
-func (p Proxy) Validate() error {
-	if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(strings.TrimSpace(p.Name)) > MaxProxyNameLength {
-		return ErrProxyName
-	}
-	if p.Type != ProxyHTTP && p.Type != ProxySOCKS5 {
-		return ErrProxyType
-	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(p.Address))
+func ValidProxyType(proxyType ProxyType) bool {
+	return proxyType == ProxyHTTP || proxyType == ProxySOCKS5
+}
+
+func ValidateProxyAddress(address string) error {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(address))
 	if err != nil || strings.TrimSpace(host) == "" {
 		return ErrProxyAddress
 	}
 	portNumber, err := strconv.Atoi(port)
 	if err != nil || portNumber < 1 || portNumber > 65535 {
 		return ErrProxyAddress
+	}
+	return nil
+}
+
+func (p Proxy) Validate() error {
+	if strings.TrimSpace(p.Name) == "" || utf8.RuneCountInString(strings.TrimSpace(p.Name)) > MaxProxyNameLength {
+		return ErrProxyName
+	}
+	if !ValidProxyType(p.Type) {
+		return ErrProxyType
+	}
+	if err := ValidateProxyAddress(p.Address); err != nil {
+		return err
 	}
 	return nil
 }

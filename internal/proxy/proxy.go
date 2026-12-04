@@ -43,18 +43,14 @@ func (c *Config) Validate() error {
 	if c == nil {
 		return nil
 	}
-	if c.Type != model.ProxyHTTP && c.Type != model.ProxySOCKS5 {
-		return ErrInvalidConfig
-	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(c.Address))
-	if err != nil || host == "" || port == "" {
+	if !model.ValidProxyType(c.Type) || model.ValidateProxyAddress(c.Address) != nil {
 		return ErrInvalidConfig
 	}
 	return nil
 }
 
 func NewConfig(proxyType model.ProxyType, address, username, password string) (*Config, error) {
-	cfg := &Config{Type: proxyType, Address: address, Username: username, Password: password}
+	cfg := &Config{Type: proxyType, Address: strings.TrimSpace(address), Username: username, Password: password}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -85,7 +81,7 @@ func ApplyHTTPTransport(cfg *Config, transport *http.Transport) error {
 	}
 	switch cfg.Type {
 	case model.ProxyHTTP:
-		proxyURL := &url.URL{Scheme: "http", Host: cfg.Address}
+		proxyURL := &url.URL{Scheme: "http", Host: strings.TrimSpace(cfg.Address)}
 		if cfg.Username != "" {
 			proxyURL.User = url.UserPassword(cfg.Username, cfg.Password)
 		}
@@ -129,7 +125,7 @@ func DialContext(cfg *Config) (func(context.Context, string, string) (net.Conn, 
 		if cfg.Username != "" {
 			auth = &netproxy.Auth{User: cfg.Username, Password: cfg.Password}
 		}
-		dialer, err := netproxy.SOCKS5("tcp", cfg.Address, auth, &net.Dialer{})
+		dialer, err := netproxy.SOCKS5("tcp", strings.TrimSpace(cfg.Address), auth, &net.Dialer{})
 		if err != nil {
 			return nil, fmt.Errorf("create SOCKS5 dialer: %w", err)
 		}
@@ -175,7 +171,7 @@ func CheckConnectivity(ctx context.Context, cfg *Config, target string, timeout 
 
 func dialHTTPConnect(ctx context.Context, cfg *Config, network, address string) (net.Conn, error) {
 	dialer := &net.Dialer{}
-	connection, err := dialer.DialContext(ctx, "tcp", cfg.Address)
+	connection, err := dialer.DialContext(ctx, "tcp", strings.TrimSpace(cfg.Address))
 	if err != nil {
 		return nil, fmt.Errorf("connect to proxy: %w", err)
 	}

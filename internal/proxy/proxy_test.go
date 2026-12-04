@@ -24,6 +24,9 @@ func TestConfigValidate(t *testing.T) {
 		{Type: "ftp", Address: "127.0.0.1:7890"},
 		{Type: model.ProxyHTTP, Address: "127.0.0.1"},
 		{Type: model.ProxySOCKS5, Address: ":7890"},
+		{Type: model.ProxyHTTP, Address: "127.0.0.1:abc"},
+		{Type: model.ProxyHTTP, Address: "127.0.0.1:0"},
+		{Type: model.ProxyHTTP, Address: "127.0.0.1:70000"},
 	}
 	for _, cfg := range invalid {
 		if cfg == nil {
