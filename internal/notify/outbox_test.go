@@ -163,11 +163,11 @@ func TestStartupRecoveryRespectsPendingBackoff(t *testing.T) {
 	defer server.Close()
 	channel := createTestChannel(t, service, st, "Backoff hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	now := time.Now().UTC()
-	_, _, err := st.ClaimNotificationID(t.Context(), "backoff:pending", string(channel.Type), channel.ID, channel.Name, channel.NotificationTarget(), `{"event":"down"}`, "Example", now.Add(-5*time.Minute))
+	_, _, err := st.ClaimNotificationID(t.Context(), "backoff:pending", string(channel.Type), channel.ID, channel.Name, channel.WebhookRetryTarget(), `{"event":"down"}`, "Example", now.Add(-5*time.Minute))
 	if err != nil {
 		t.Fatalf("ClaimNotificationID: %v", err)
 	}
-	if err := st.ScheduleNotificationRetry(t.Context(), "backoff:pending", string(channel.Type), channel.ID, channel.NotificationTarget(), "retry later", 1, now.Add(time.Hour)); err != nil {
+	if err := st.ScheduleNotificationRetry(t.Context(), "backoff:pending", string(channel.Type), channel.ID, channel.WebhookRetryTarget(), "retry later", 1, now.Add(time.Hour)); err != nil {
 		t.Fatalf("ScheduleNotificationRetry: %v", err)
 	}
 	entries, err := st.PendingNotifications(t.Context(), pendingRecoveryCap)

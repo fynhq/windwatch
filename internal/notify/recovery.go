@@ -258,6 +258,10 @@ func (s *Service) attemptEntry(ctx context.Context, entry model.NotificationLog)
 			return err
 		}
 	case model.NotificationChannelWebhook:
+		target := channel.WebhookRetryTarget()
+		if target == "" || (entry.Target != target && entry.Target != channel.NotificationTarget()) {
+			return permanentError{err: errors.New("webhook target is no longer configured")}
+		}
 		if err := s.sendWebhookAttempt(ctx, channel, []byte(entry.Payload)); err != nil {
 			return err
 		}

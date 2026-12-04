@@ -93,6 +93,53 @@ func TestAttemptEntryRejectsChangedChannelType(t *testing.T) {
 	}
 }
 
+func TestAttemptEntryRejectsChangedWebhookTarget(t *testing.T) {
+	service, st := testNotifyService(t)
+	var oldHits, newHits atomic.Int32
+	oldServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		oldHits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer oldServer.Close()
+	newServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		newHits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer newServer.Close()
+
+	channel := createTestChannel(t, service, st, "Moveable hook", model.NotificationChannelWebhook, "", oldServer.URL, "", true)
+	now := time.Now().UTC()
+	entry := model.NotificationLog{
+		DedupeKey: "down:target-change:1", Channel: string(channel.Type), ChannelID: channel.ID,
+		ChannelName: channel.Name, MonitorName: "Example", Target: channel.WebhookRetryTarget(),
+		Status: "pending", Payload: `{"event":"down"}`, CreatedAt: now,
+	}
+
+	channel.WebhookURL = newServer.URL
+	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UpdateNotificationChannel: %v", err)
+	}
+	err := service.attemptEntry(t.Context(), entry)
+	if err == nil || !strings.Contains(err.Error(), "webhook target") {
+		t.Fatalf("attemptEntry error = %v, want target change", err)
+	}
+	if oldHits.Load() != 0 || newHits.Load() != 0 {
+		t.Fatalf("changed target received requests: old=%d new=%d", oldHits.Load(), newHits.Load())
+	}
+
+	channel.WebhookURL = oldServer.URL
+	channel.WebhookFormat = model.WebhookFormatDingTalk
+	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("UpdateNotificationChannel format: %v", err)
+	}
+	if err := service.attemptEntry(t.Context(), entry); err == nil || !strings.Contains(err.Error(), "webhook target") {
+		t.Fatalf("format change error = %v, want target change", err)
+	}
+	if oldHits.Load() != 0 || newHits.Load() != 0 {
+		t.Fatalf("format change received requests: old=%d new=%d", oldHits.Load(), newHits.Load())
+	}
+}
+
 func TestRetryDueSendsDifferentTargetsConcurrently(t *testing.T) {
 	service, st := testNotifyService(t)
 	started := make(chan struct{}, 2)
@@ -107,11 +154,11 @@ func TestRetryDueSendsDifferentTargetsConcurrently(t *testing.T) {
 	now := time.Now().UTC()
 	for i := 0; i < 2; i++ {
 		channel := createTestChannel(t, service, st, fmt.Sprintf("Concurrent %d", i), model.NotificationChannelWebhook, "", server.URL, "", true)
-		claimed, _, err := st.ClaimNotificationID(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.Name, channel.NotificationTarget(), `{"event":"down"}`, "Example", now)
+		claimed, _, err := st.ClaimNotificationID(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.Name, channel.WebhookRetryTarget(), `{"event":"down"}`, "Example", now)
 		if err != nil || !claimed {
 			t.Fatalf("ClaimNotificationID claimed=%v err=%v", claimed, err)
 		}
-		if err := st.DeferNotification(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.NotificationTarget(), now); err != nil {
+		if err := st.DeferNotification(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.WebhookRetryTarget(), now); err != nil {
 			t.Fatalf("DeferNotification: %v", err)
 		}
 	}
@@ -344,7 +391,7 @@ func TestBlockedRetryYieldsBatchToDueRows(t *testing.T) {
 
 	channel := createTestChannel(t, service, st, "Starvation hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	target := "https://example.com/hook"
+	target := channel.WebhookRetryTarget()
 	claimedAt := time.Now().UTC().Add(-3 * time.Minute)
 	downKey := fmt.Sprintf("down:%d:100", monitorID)
 	upKey := fmt.Sprintf("up:%d:200", monitorID)

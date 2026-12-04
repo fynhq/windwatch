@@ -1,6 +1,8 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"strconv"
@@ -137,6 +139,15 @@ func (c NotificationChannel) NotificationTarget() string {
 	default:
 		return ""
 	}
+}
+
+func (c NotificationChannel) WebhookRetryTarget() string {
+	origin := c.NotificationTarget()
+	if c.Type != NotificationChannelWebhook || origin == "" {
+		return origin
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(c.WebhookURL) + "\x00" + string(c.ResolvedWebhookFormat())))
+	return origin + "|" + hex.EncodeToString(sum[:16])
 }
 
 func (c NotificationChannel) ProxyIDString() string {

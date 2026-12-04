@@ -97,7 +97,7 @@ func TestDeleteMonitorDropsPendingNotificationsAndOutbox(t *testing.T) {
 		fmt.Sprintf("remind_warning:%d:cert:fp:14:%d:1", id, now.UnixMilli()),
 	}
 	for _, pendingKey := range keys {
-		if _, _, err := st.ClaimNotificationID(t.Context(), pendingKey, string(channel.Type), channel.ID, channel.Name, channel.NotificationTarget(), "payload", "Example", now); err != nil {
+		if _, _, err := st.ClaimNotificationID(t.Context(), pendingKey, string(channel.Type), channel.ID, channel.Name, channel.WebhookRetryTarget(), "payload", "Example", now); err != nil {
 			t.Fatalf("ClaimNotificationID(%q): %v", pendingKey, err)
 		}
 	}

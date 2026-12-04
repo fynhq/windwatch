@@ -92,13 +92,13 @@ func TestPendingRecovery(t *testing.T) {
 	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:telegram", string(telegramChannel.Type), telegramChannel.ID, telegramChannel.Name, "111", "recovered text", "Example site", now.Add(-time.Minute)); err != nil {
 		t.Fatalf("claim telegram: %v", err)
 	}
-	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:webhook", string(webhookChannel.Type), webhookChannel.ID, webhookChannel.Name, webhookChannel.NotificationTarget(), `{"version":1,"event":"down"}`, "Example site", now.Add(-time.Minute)); err != nil {
+	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:webhook", string(webhookChannel.Type), webhookChannel.ID, webhookChannel.Name, webhookChannel.WebhookRetryTarget(), `{"version":1,"event":"down"}`, "Example site", now.Add(-time.Minute)); err != nil {
 		t.Fatalf("claim webhook: %v", err)
 	}
 	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:expired", string(telegramChannel.Type), telegramChannel.ID, telegramChannel.Name, "111", "expired text", "Example site", now.Add(-25*time.Hour)); err != nil {
 		t.Fatalf("claim expired: %v", err)
 	}
-	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:empty", string(webhookChannel.Type), webhookChannel.ID, webhookChannel.Name, webhookChannel.NotificationTarget(), "", "Example site", now.Add(-time.Minute)); err != nil {
+	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:empty", string(webhookChannel.Type), webhookChannel.ID, webhookChannel.Name, webhookChannel.WebhookRetryTarget(), "", "Example site", now.Add(-time.Minute)); err != nil {
 		t.Fatalf("claim empty: %v", err)
 	}
 

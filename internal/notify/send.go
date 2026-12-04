@@ -178,7 +178,7 @@ func (s *Service) sendWebhook(ctx context.Context, channel model.NotificationCha
 	if strings.TrimSpace(channel.WebhookURL) == "" {
 		return errors.New("webhook URL is not configured")
 	}
-	target := channel.NotificationTarget()
+	target := channel.WebhookRetryTarget()
 	now := time.Now().UTC()
 	claimed, id, err := s.store.ClaimNotificationID(ctx, dedupeKey, string(channel.Type), channel.ID, channel.Name, target, string(body), monitorName, now)
 	if err != nil {
