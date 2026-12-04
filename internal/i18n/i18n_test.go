@@ -26,6 +26,39 @@ func TestLoadCatalogs(t *testing.T) {
 	}
 }
 
+func TestLocalePlaceholdersMatch(t *testing.T) {
+	catalogs, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	en := catalogs.byLang[LangEN].messages
+	zh := catalogs.byLang[LangZH].messages
+	for key, enValue := range en {
+		zhValue, ok := zh[key]
+		if !ok {
+			continue
+		}
+		if formatVerbCount(enValue) != formatVerbCount(zhValue) {
+			t.Fatalf("%s placeholders differ: en=%q zh=%q", key, enValue, zhValue)
+		}
+	}
+}
+
+func formatVerbCount(value string) int {
+	count := 0
+	for index := 0; index < len(value); index++ {
+		if value[index] != '%' || index+1 >= len(value) {
+			continue
+		}
+		if value[index+1] == '%' {
+			index++
+			continue
+		}
+		count++
+	}
+	return count
+}
+
 func TestNegotiate(t *testing.T) {
 	tests := []struct {
 		name   string

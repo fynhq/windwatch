@@ -109,10 +109,11 @@ func scanGoFile(t *testing.T, root, filename string, catalog map[string]string, 
 			if err != nil {
 				return true
 			}
-			used[value] = struct{}{}
 			if keyPattern.MatchString(value) {
 				if _, ok := catalog[value]; !ok {
 					recordMissing(missing, rel, files.Position(n.Pos()).Line, value)
+				} else {
+					used[value] = struct{}{}
 				}
 			}
 		case *ast.CallExpr:
@@ -130,6 +131,8 @@ func scanGoFile(t *testing.T, root, filename string, catalog map[string]string, 
 			}
 			if _, ok := catalog[key]; !ok {
 				recordMissing(missing, rel, files.Position(literal.Pos()).Line, key)
+			} else {
+				used[key] = struct{}{}
 			}
 		}
 		return true
