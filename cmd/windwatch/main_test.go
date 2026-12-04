@@ -38,6 +38,12 @@ func TestVersionLine(t *testing.T) {
 	}
 }
 
+func TestVersionRejectsArguments(t *testing.T) {
+	if err := run([]string{"version", "extra"}); err == nil {
+		t.Fatal("version accepted extra arguments")
+	}
+}
+
 func TestResetPasswordFromStdin(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "windwatch.db")
@@ -129,5 +135,22 @@ func TestResetPasswordMissingDatabase(t *testing.T) {
 	dir := t.TempDir()
 	if err := runResetPassword([]string{"--data-dir", dir}); err == nil {
 		t.Fatal("expected missing database error")
+	}
+}
+
+func TestResetPasswordRejectsPositionalArguments(t *testing.T) {
+	err := runResetPassword([]string{"extra", "--data-dir", t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "unexpected arguments") {
+		t.Fatalf("error = %v, want positional argument error", err)
+	}
+}
+
+func TestHealthcheckHelpAndPositionalArguments(t *testing.T) {
+	if err := runHealthcheck([]string{"-h"}); err != nil {
+		t.Fatalf("healthcheck help: %v", err)
+	}
+	err := runHealthcheck([]string{"extra"})
+	if err == nil || !strings.Contains(err.Error(), "unexpected arguments") {
+		t.Fatalf("error = %v, want positional argument error", err)
 	}
 }

@@ -88,6 +88,25 @@ func TestParseServeRejectsInvalidInput(t *testing.T) {
 	if _, err := ParseServe([]string{"--trusted-proxies", "not-an-ip"}, env(nil)); err == nil {
 		t.Fatal("expected invalid trusted proxy error")
 	}
+	if _, err := ParseServe([]string{"extra", "--addr", ":9100"}, env(nil)); err == nil {
+		t.Fatal("expected positional argument error")
+	}
+}
+
+func TestParseServeTrimsPaths(t *testing.T) {
+	cfg, err := ParseServe([]string{"--addr", " 127.0.0.1:9000 ", "--data-dir", " /srv/windwatch "}, env(nil))
+	if err != nil {
+		t.Fatalf("ParseServe: %v", err)
+	}
+	if cfg.Addr != "127.0.0.1:9000" {
+		t.Fatalf("Addr = %q", cfg.Addr)
+	}
+	if cfg.DataDir != "/srv/windwatch" {
+		t.Fatalf("DataDir = %q", cfg.DataDir)
+	}
+	if want := filepath.Join("/srv/windwatch", "logs"); cfg.LogDir != want {
+		t.Fatalf("LogDir = %q, want %q", cfg.LogDir, want)
+	}
 }
 
 func TestParseServeTrustedProxies(t *testing.T) {

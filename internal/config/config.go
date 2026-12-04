@@ -45,6 +45,12 @@ func ParseServe(args []string, getenv func(string) string) (Config, error) {
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
+	if fs.NArg() > 0 {
+		return Config{}, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	cfg.Addr = strings.TrimSpace(cfg.Addr)
+	cfg.DataDir = strings.TrimSpace(cfg.DataDir)
+	logDir = strings.TrimSpace(logDir)
 
 	level, err := parseLogLevel(logLevel)
 	if err != nil {
