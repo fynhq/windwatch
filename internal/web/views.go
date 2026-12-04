@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -198,22 +199,30 @@ type pageEnvelope struct {
 }
 
 func (s *Server) render(w http.ResponseWriter, page string, status int, data any) {
+	var body bytes.Buffer
+	if err := s.pages.ExecuteTemplate(&body, "layout", pageEnvelope{Page: page, Data: data}); err != nil {
+		s.log.Error("render page", "page", page, "error", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := s.pages.ExecuteTemplate(w, "layout", pageEnvelope{Page: page, Data: data}); err != nil {
-		s.log.Error("render page", "page", page, "error", err)
-	}
+	_, _ = w.Write(body.Bytes())
 }
 
 func (s *Server) renderFragment(w http.ResponseWriter, page string, status int, data any) {
+	var body bytes.Buffer
+	if err := s.pages.ExecuteTemplate(&body, page+"-live", data); err != nil {
+		s.log.Error("render fragment", "page", page, "error", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Vary", partialRefreshHeader)
 	w.WriteHeader(status)
-	if err := s.pages.ExecuteTemplate(w, page+"-live", data); err != nil {
-		s.log.Error("render fragment", "page", page, "error", err)
-	}
+	_, _ = w.Write(body.Bytes())
 }
 
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int, messageKey string) {

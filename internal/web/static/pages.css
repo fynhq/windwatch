@@ -1485,10 +1485,6 @@
   color: var(--faint);
 }
 
-.monitor-row.is-status-changed {
-  animation: status-changed var(--motion-attention) var(--motion-ease);
-}
-
 @media (min-width: 841px) {
   .monitor-list-head {
     display: grid;

@@ -1,12 +1,25 @@
 package web
 
 import (
+	"html/template"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/fynhq/windwatch/internal/i18n"
 	"github.com/fynhq/windwatch/internal/model"
 )
+
+func TestRenderFailureReturnsServerError(t *testing.T) {
+	srv, _, _ := newWebTestServer(t)
+	srv.pages = template.Must(template.New("layout").Parse(`{{template "missing" .}}`))
+	recorder := httptest.NewRecorder()
+	srv.render(recorder, "missing", http.StatusOK, nil)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+}
 
 func TestFormatRelativeTime(t *testing.T) {
 	catalogs, err := i18n.Load()
