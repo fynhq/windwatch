@@ -130,16 +130,19 @@ func VerifyPasswordContext(ctx context.Context, encoded, password string) (bool,
 func VerifyDummyPasswordContext(ctx context.Context, password string) error {
 	dummyHashMu.Lock()
 	hash := dummyHash
+	dummyHashMu.Unlock()
 	if hash == "" {
 		created, err := HashPasswordContext(ctx, "windwatch-dummy-password")
 		if err != nil {
-			dummyHashMu.Unlock()
 			return err
 		}
-		dummyHash = created
-		hash = created
+		dummyHashMu.Lock()
+		if dummyHash == "" {
+			dummyHash = created
+		}
+		hash = dummyHash
+		dummyHashMu.Unlock()
 	}
-	dummyHashMu.Unlock()
 	_, err := VerifyPasswordContext(ctx, hash, password)
 	return err
 }

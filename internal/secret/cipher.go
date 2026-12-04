@@ -20,56 +20,62 @@ type Cipher struct {
 }
 
 func LoadOrCreateKey(path string) ([]byte, error) {
+	key, _, err := LoadOrCreateKeyWithStatus(path)
+	return key, err
+}
+
+func LoadOrCreateKeyWithStatus(path string) ([]byte, bool, error) {
 	key, err := readSecretKey(path)
 	if err == nil {
-		return key, nil
+		return key, false, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, false, err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create secret key directory: %w", err)
+		return nil, false, fmt.Errorf("create secret key directory: %w", err)
 	}
 	key = make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("generate secret key: %w", err)
+		return nil, false, fmt.Errorf("generate secret key: %w", err)
 	}
 	dir := filepath.Dir(path)
 	temp, err := os.CreateTemp(dir, ".secret-*.tmp")
 	if err != nil {
-		return nil, fmt.Errorf("create temporary secret key: %w", err)
+		return nil, false, fmt.Errorf("create temporary secret key: %w", err)
 	}
 	tempName := temp.Name()
 	defer func() { _ = os.Remove(tempName) }()
 	if err := temp.Chmod(0o600); err != nil {
 		_ = temp.Close()
-		return nil, fmt.Errorf("set temporary secret key permissions: %w", err)
+		return nil, false, fmt.Errorf("set temporary secret key permissions: %w", err)
 	}
 	if _, err := temp.Write(key); err != nil {
 		_ = temp.Close()
-		return nil, fmt.Errorf("write secret key: %w", err)
+		return nil, false, fmt.Errorf("write secret key: %w", err)
 	}
 	if err := temp.Sync(); err != nil {
 		_ = temp.Close()
-		return nil, fmt.Errorf("sync secret key: %w", err)
+		return nil, false, fmt.Errorf("sync secret key: %w", err)
 	}
 	if err := temp.Close(); err != nil {
-		return nil, fmt.Errorf("close secret key: %w", err)
+		return nil, false, fmt.Errorf("close secret key: %w", err)
 	}
 	if err := os.Link(tempName, path); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return readSecretKey(path)
+			key, readErr := readSecretKey(path)
+			return key, false, readErr
 		}
-		return nil, fmt.Errorf("install secret key atomically: %w", err)
+		return nil, false, fmt.Errorf("install secret key atomically: %w", err)
 	}
 	if err := os.Remove(tempName); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("remove temporary secret key: %w", err)
+		return nil, false, fmt.Errorf("remove temporary secret key: %w", err)
 	}
 	if err := syncDirectory(dir); err != nil {
-		return nil, fmt.Errorf("sync secret key directory: %w", err)
+		return nil, false, fmt.Errorf("sync secret key directory: %w", err)
 	}
-	return key, nil
+	return key, true, nil
 }
 
 func syncDirectory(path string) error {

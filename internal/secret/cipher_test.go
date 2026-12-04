@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestLoadOrCreateKeyReportsCreation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret.key")
+	first, created, err := LoadOrCreateKeyWithStatus(path)
+	if err != nil || !created {
+		t.Fatalf("first load created=%v err=%v", created, err)
+	}
+	second, created, err := LoadOrCreateKeyWithStatus(path)
+	if err != nil || created {
+		t.Fatalf("second load created=%v err=%v", created, err)
+	}
+	if string(first) != string(second) {
+		t.Fatal("stored key changed between loads")
+	}
+}
+
 func TestCipherRoundTrip(t *testing.T) {
 	key, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "secret.key"))
 	if err != nil {
