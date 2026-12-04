@@ -306,11 +306,56 @@ jobs:
           set -euo pipefail
           image="ghcr.io/fynhq/windwatch:v${VERSION}"
           for platform in linux/amd64 linux/arm64; do
+            name="windwatch-smoke-${platform//\//-}"
+            data_dir="$(mktemp -d)"
+            chmod 0777 "$data_dir"
+            cleanup() {
+              docker rm -f "$name" >/dev/null 2>&1 || true
+              rm -rf "$data_dir"
+            }
+            trap cleanup EXIT
             output="$(docker run --rm --platform "$platform" "$image" version)"
             case "$output" in
               "windwatch v${VERSION}"|"windwatch v${VERSION} ("*) ;;
               *) echo "::error::unexpected version output on $platform: $output"; exit 1 ;;
             esac
+            docker run -d --name "$name" --platform "$platform" \
+              -p 127.0.0.1::8080 -v "$data_dir:/data" "$image" >/dev/null
+            port="$(docker port "$name" 8080/tcp | head -n1 | awk -F: '{print $NF}')"
+            ready=0
+            for _ in $(seq 1 60); do
+              if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              docker logs "$name" || true
+              echo "::error::$platform container did not become healthy"
+              exit 1
+            fi
+            test -s "$data_dir/windwatch.db"
+            test -s "$data_dir/secret.key"
+            key_before="$(sha256sum "$data_dir/secret.key" | awk '{print $1}')"
+            docker restart "$name" >/dev/null
+            ready=0
+            for _ in $(seq 1 60); do
+              if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              docker logs "$name" || true
+              echo "::error::$platform container did not recover after restart"
+              exit 1
+            fi
+            key_after="$(sha256sum "$data_dir/secret.key" | awk '{print $1}')"
+            test "$key_before" = "$key_after"
+            trap - EXIT
+            cleanup
           done
 
       - name: Publish release

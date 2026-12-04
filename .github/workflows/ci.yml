@@ -29,6 +29,11 @@ jobs:
       - name: Run static checks
         run: make fmt-check vet
 
+      - name: Verify module files
+        run: |
+          go mod tidy -diff
+          go mod verify
+
       - name: Run tests with race detector and coverage
         run: go test -race -cover ./...
 
