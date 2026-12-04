@@ -248,13 +248,7 @@ func (s *Server) handleNotificationChannelCreate(w http.ResponseWriter, r *http.
 		s.renderChannelSettingsError(w, r, auth, values, 0, formErrorKey(err))
 		return
 	}
-	existingChannels, err := s.store.ListNotificationChannels(r.Context())
-	if err != nil {
-		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
-		return
-	}
-	createdID, err := s.store.CreateNotificationChannel(r.Context(), channel, s.now().UTC())
-	if err != nil {
+	if _, err := s.store.CreateNotificationChannelWithAutoLink(r.Context(), channel, s.now().UTC()); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNameTaken) {
 			s.renderChannelSettingsError(w, r, auth, values, 0, "error.notificationChannelNameTaken")
 			return
@@ -262,11 +256,6 @@ func (s *Server) handleNotificationChannelCreate(w http.ResponseWriter, r *http.
 		s.log.Error("create notification channel", "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
-	}
-	if len(existingChannels) == 0 {
-		if err := s.store.LinkNotificationChannelToUnlinkedMonitors(r.Context(), createdID); err != nil {
-			s.log.Warn("link new notification channel to existing monitors", "channel_id", createdID, "error", err)
-		}
 	}
 	http.Redirect(w, r, "/settings/notifications?notice=notification_channel_created", http.StatusSeeOther)
 }

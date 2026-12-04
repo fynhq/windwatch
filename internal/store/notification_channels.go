@@ -74,11 +74,15 @@ func (s *Store) NotificationChannelByID(ctx context.Context, id int64) (model.No
 	return scanNotificationChannel(s.reader().QueryRowContext(ctx, notificationChannelSelect+" WHERE id = ?", id))
 }
 
-func (s *Store) CreateNotificationChannel(ctx context.Context, channel model.NotificationChannel, now time.Time) (int64, error) {
+type notificationChannelExecer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertNotificationChannel(ctx context.Context, exec notificationChannelExecer, channel model.NotificationChannel, now time.Time) (int64, error) {
 	if err := channel.Validate(); err != nil {
 		return 0, err
 	}
-	result, err := s.db.ExecContext(ctx, `
+	result, err := exec.ExecContext(ctx, `
 		INSERT INTO notification_channels (
 			name, type, language, enabled, telegram_chat_ids, webhook_url, webhook_format, secret_enc,
 			proxy_id, created_at_ms, updated_at_ms
@@ -98,6 +102,36 @@ func (s *Store) CreateNotificationChannel(ctx context.Context, channel model.Not
 	id, err := result.LastInsertId()
 	if err != nil {
 		return 0, fmt.Errorf("read notification channel id: %w", err)
+	}
+	return id, nil
+}
+
+func (s *Store) CreateNotificationChannel(ctx context.Context, channel model.NotificationChannel, now time.Time) (int64, error) {
+	return insertNotificationChannel(ctx, s.db, channel, now)
+}
+
+func (s *Store) CreateNotificationChannelWithAutoLink(ctx context.Context, channel model.NotificationChannel, now time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin notification channel creation: %w", err)
+	}
+	defer tx.Rollback()
+
+	var existing int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM notification_channels").Scan(&existing); err != nil {
+		return 0, fmt.Errorf("count notification channels: %w", err)
+	}
+	id, err := insertNotificationChannel(ctx, tx, channel, now)
+	if err != nil {
+		return 0, err
+	}
+	if existing == 0 {
+		if err := linkNotificationChannelToUnlinkedMonitors(ctx, tx, id); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit notification channel creation: %w", err)
 	}
 	return id, nil
 }
@@ -147,13 +181,7 @@ func (s *Store) DeleteNotificationChannel(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *Store) LinkNotificationChannelToUnlinkedMonitors(ctx context.Context, channelID int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin notification channel linking: %w", err)
-	}
-	defer tx.Rollback()
-
+func linkNotificationChannelToUnlinkedMonitors(ctx context.Context, tx *sql.Tx, channelID int64) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id
 		FROM monitors m
@@ -188,9 +216,6 @@ func (s *Store) LinkNotificationChannelToUnlinkedMonitors(ctx context.Context, c
 		`, id, channelID); err != nil {
 			return fmt.Errorf("link notification channel: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit notification channel linking: %w", err)
 	}
 	return nil
 }
