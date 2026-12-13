@@ -28,7 +28,7 @@ LDFLAGS_RELEASE := $(LDFLAGS_COMMON) \
 
 STATICCHECK_PKG ?= honnef.co/go/tools/cmd/staticcheck@v0.8.2
 ERRCHECK_PKG ?= github.com/kisielk/errcheck@v1.30.0
-GOVULNCHECK_PKG ?= golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOVULNCHECK_PKG ?= golang.org/x/vuln/cmd/govulncheck@v1.11.0
 NOTICES := THIRD_PARTY_NOTICES.md
 
 .PHONY: all build dist docker-build docker-up docker-down fmt fmt-check vet test race check lint vuln cover smoke version clean

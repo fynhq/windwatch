@@ -10,13 +10,13 @@ WindWatch itself is licensed under the MIT License.
 - `github.com/dustin/go-humanize@v1.1.0`
 - `github.com/google/uuid@v1.6.0`
 - `github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec`
-- `golang.org/x/crypto@v0.60.0`
-- `golang.org/x/net@v0.63.0`
-- `golang.org/x/sys@v0.50.0`
-- `golang.org/x/term@v0.48.0`
-- `modernc.org/libc@v1.83.0`
+- `golang.org/x/crypto@v0.61.0`
+- `golang.org/x/net@v0.65.0`
+- `golang.org/x/sys@v0.51.0`
+- `golang.org/x/term@v0.49.0`
+- `modernc.org/libc@v1.83.2`
 - `modernc.org/mathutil@v1.7.1`
-- `modernc.org/memory@v1.13.1`
+- `modernc.org/memory@v1.13.2`
 - `modernc.org/sqlite@v1.64.0`
 
 ## WindWatch
@@ -188,7 +188,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/crypto v0.60.0
+## golang.org/x/crypto v0.61.0
 
 ### LICENSE
 
@@ -220,7 +220,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/net v0.63.0
+## golang.org/x/net v0.65.0
 
 ### LICENSE
 
@@ -252,7 +252,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/sys v0.50.0
+## golang.org/x/sys v0.51.0
 
 ### LICENSE
 
@@ -284,7 +284,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/term v0.48.0
+## golang.org/x/term v0.49.0
 
 ### LICENSE
 
@@ -316,7 +316,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## modernc.org/libc v1.83.0
+## modernc.org/libc v1.83.2
 
 ### LICENSE
 
@@ -688,7 +688,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## modernc.org/memory v1.13.1
+## modernc.org/memory v1.13.2
 
 ### LICENSE
 
