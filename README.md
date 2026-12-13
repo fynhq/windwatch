@@ -21,7 +21,7 @@ English | [中文](#chinese)
 
 ## Quick start
 
-Requires Go 1.27.4 or newer.
+Requires Go 1.27.5 or newer.
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -o windwatch ./cmd/windwatch
@@ -175,7 +175,7 @@ WindWatch（听风者）监控 HTTP(S) 地址、TCP 端口、Docker 容器和外
 
 ## 快速开始
 
-需要 Go 1.27.4 或更高版本。
+需要 Go 1.27.5 或更高版本。
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -o windwatch ./cmd/windwatch
