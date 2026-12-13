@@ -75,7 +75,7 @@ func (s *Server) handleMonitorDetail(w http.ResponseWriter, r *http.Request, aut
 	dailyAll := daily[id]
 	daily90 := bucketsSince(dailyAll, today.AddDate(0, 0, -90))
 	daily30 := bucketsSince(dailyAll, today.AddDate(0, 0, -30))
-	checks, err := s.store.RecentCheckSummaries(r.Context(), id, 50)
+	checks, err := s.store.RecentCheckSummaries(r.Context(), id, recentCheckLimit)
 	if err != nil {
 		s.log.Error("load recent checks", "monitor_id", id, "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
@@ -199,7 +199,7 @@ func (s *Server) buildMonitorDetailPage(r *http.Request, auth model.AuthInfo, mo
 	data.BackURL = "/"
 	translator := data.I18n
 
-	chartRecent, latencyRecent := buildRecentChart(translator, checks, 24, data.Location)
+	chartRecent, latencyRecent := buildRecentChart(translator, checks, recentCheckLimit, data.Location)
 	chart24, latency24 := buildHourlyChart(translator, now, buckets, data.Location)
 	chart30, latency30 := buildDailyChart(translator, now, daily30, 30, data.Location, "monitor.uptime30dChart")
 	chart90, latency90 := buildDailyChart(translator, now, daily90, 90, data.Location, "monitor.uptime90dChart")
@@ -228,7 +228,7 @@ func (s *Server) buildMonitorDetailPage(r *http.Request, auth model.AuthInfo, mo
 		Uptime90d:         formatPercent(stats90.Up+stats90.Warning, stats90.Total),
 		AvgLatency24:      formatLatency(stats24.AvgLatency),
 		LastLatency:       "—",
-		RecentBarsSummary: summarizeChecks(translator, checks, 24),
+		RecentBarsSummary: summarizeChecks(translator, checks, recentCheckLimit),
 		BarsSummary:       summarizeHourBuckets(translator, now, buckets),
 		ChartRecent:       chartRecent,
 		Chart24:           chart24,

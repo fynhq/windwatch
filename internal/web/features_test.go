@@ -363,17 +363,17 @@ func TestDashboardRecentChecksAndHistoryTabs(t *testing.T) {
 		t.Fatalf("GET dashboard: %v", err)
 	}
 	body := readResponseBody(t, response)
-	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Last 24 checks") {
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Last 30 checks") {
 		t.Fatalf("dashboard recent checks label missing: status=%d body=%s", response.StatusCode, body)
 	}
-	for _, expected := range []string{`data-monitor-filter="down"`, `data-monitor-search`, `data-monitor-id="`, "Current latency", "Last 24 checks:", "66.67%"} {
+	for _, expected := range []string{`data-monitor-filter="down"`, `data-monitor-search`, `data-monitor-id="`, "Current latency", "Last 30 checks:", "66.67%"} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("dashboard missing %q: %s", expected, body)
 		}
 	}
 	bars := regexp.MustCompile(`<span class="(bar-[a-z]+)"`).FindAllStringSubmatch(body, -1)
-	if len(bars) != 24 {
-		t.Fatalf("dashboard bars = %d, want 24", len(bars))
+	if len(bars) != 30 {
+		t.Fatalf("dashboard bars = %d, want 30", len(bars))
 	}
 	want := []string{"bar-up", "bar-down", "bar-up"}
 	for index := range want {
@@ -389,7 +389,7 @@ func TestDashboardRecentChecksAndHistoryTabs(t *testing.T) {
 	body = readResponseBody(t, response)
 	for _, expected := range []string{
 		`data-history-tabs`, `data-history-tab="history-24h"`, `id="history-30d"`,
-		`id="history-90d"`, "Status history", "Last 24 checks",
+		`id="history-90d"`, "Status history", "Last 30 checks",
 	} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("detail missing %q: %s", expected, body)

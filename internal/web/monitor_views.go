@@ -279,7 +279,7 @@ func dashboardOverall(translator *i18n.Translator, total, up, warning, down, pen
 
 func summarizeChecks(translator *i18n.Translator, checks []model.CheckSummary, limit int) string {
 	if limit <= 0 {
-		limit = 24
+		limit = recentCheckLimit
 	}
 	if len(checks) > limit {
 		checks = checks[:limit]
@@ -303,7 +303,7 @@ func summarizeChecks(translator *i18n.Translator, checks []model.CheckSummary, l
 
 func checkBarRange(translator *i18n.Translator, now time.Time, checks []model.CheckSummary, limit int) (string, string) {
 	if limit <= 0 {
-		limit = 24
+		limit = recentCheckLimit
 	}
 	if len(checks) > limit {
 		checks = checks[:limit]

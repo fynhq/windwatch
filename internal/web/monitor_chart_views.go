@@ -9,6 +9,8 @@ import (
 	"github.com/fynhq/windwatch/internal/model"
 )
 
+const recentCheckLimit = 30
+
 type statusBar struct {
 	Class string
 	Title string
@@ -63,7 +65,7 @@ type latencyChart struct {
 
 func buildCheckBars(translator *i18n.Translator, checks []model.CheckSummary, limit int, location *time.Location) []statusBar {
 	if limit <= 0 {
-		limit = 24
+		limit = recentCheckLimit
 	}
 	if len(checks) > limit {
 		checks = checks[:limit]
@@ -117,7 +119,7 @@ func summarizeHourBuckets(translator *i18n.Translator, now time.Time, buckets []
 
 func buildRecentChart(translator *i18n.Translator, checks []model.CheckSummary, limit int, location *time.Location) (historyChart, latencyChart) {
 	if limit <= 0 {
-		limit = 24
+		limit = recentCheckLimit
 	}
 	if len(checks) > limit {
 		checks = checks[:limit]

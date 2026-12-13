@@ -286,7 +286,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, auth mo
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
 	}
-	recentChecks, err := s.store.RecentCheckSummariesByMonitor(r.Context(), monitorIDs, 24)
+	recentChecks, err := s.store.RecentCheckSummariesByMonitor(r.Context(), monitorIDs, recentCheckLimit)
 	if err != nil {
 		s.log.Error("load dashboard recent checks", "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
@@ -303,7 +303,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, auth mo
 		if len(checks) > 0 {
 			lastLatency = formatLatency(checks[0].Latency)
 		}
-		barsStart, barsEnd := checkBarRange(translator, now, checks, 24)
+		barsStart, barsEnd := checkBarRange(translator, now, checks, recentCheckLimit)
 		status := monitor.State.Status
 		inactive := !monitor.Enabled || status == model.StatusPending
 		showLastCheck := !monitor.Enabled || status == model.StatusWarning || status == model.StatusDown
@@ -321,8 +321,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, auth mo
 			LastLatency:    lastLatency,
 			IntervalLabel:  translator.Tf("dashboard.checkEvery", i18n.FormatDuration(translator, monitor.Interval)),
 			Uptime24:       formatPercent(stats.Up+stats.Warning, stats.Total),
-			Bars:           buildCheckBars(translator, checks, 24, data.Location),
-			BarsSummary:    summarizeChecks(translator, checks, 24),
+			Bars:           buildCheckBars(translator, checks, recentCheckLimit, data.Location),
+			BarsSummary:    summarizeChecks(translator, checks, recentCheckLimit),
 			BarsStart:      barsStart,
 			BarsEnd:        barsEnd,
 			Inactive:       inactive,
