@@ -16,7 +16,7 @@ type Request struct {
 
 type Checker interface {
 	Type() model.MonitorType
-	Check(ctx context.Context, request Request) (model.CheckResult, error)
+	Check(ctx context.Context, request Request) model.CheckResult
 }
 
 type Registry struct {
@@ -38,13 +38,13 @@ func NewRegistryWithDockerHost(dockerHost string) *Registry {
 	return registry
 }
 
-func (r *Registry) CheckWithProxy(ctx context.Context, monitor model.Monitor, egress *proxy.Config) (model.CheckResult, error) {
+func (r *Registry) CheckWithProxy(ctx context.Context, monitor model.Monitor, egress *proxy.Config) model.CheckResult {
 	if err := monitor.Validate(); err != nil {
-		return failure(model.ErrorKindInvalidConfig, err.Error()), nil
+		return failure(model.ErrorKindInvalidConfig, err.Error())
 	}
 	checker, ok := r.byType[monitor.Type]
 	if !ok {
-		return failure(model.ErrorKindInvalidConfig, fmt.Sprintf("unsupported monitor type %q", monitor.Type)), nil
+		return failure(model.ErrorKindInvalidConfig, fmt.Sprintf("unsupported monitor type %q", monitor.Type))
 	}
 	return checker.Check(ctx, Request{Monitor: monitor, Proxy: egress})
 }
@@ -53,7 +53,7 @@ func failure(kind, message string) model.CheckResult {
 	return model.CheckResult{
 		Success:      false,
 		ErrorKind:    kind,
-		ErrorMessage: truncateMessage(message),
+		ErrorMessage: model.TruncateErrorText(message),
 		MetaJSON:     "{}",
 	}
 }

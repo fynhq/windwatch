@@ -30,10 +30,7 @@ func advance(monitor model.Monitor, current model.MonitorState, result model.Che
 	next.LastCheck = at
 	next.UpdatedAt = at
 
-	failThreshold := monitor.FailThreshold
-	if failThreshold < 1 {
-		failThreshold = 1
-	}
+	failThreshold := failedThreshold(monitor)
 	recoverThreshold := monitor.RecoverThreshold
 	if recoverThreshold < 1 {
 		recoverThreshold = 1

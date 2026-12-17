@@ -55,7 +55,7 @@ func TestResumeDownMonitorDoesNotReopenOutage(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	scheduler := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	scheduler := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := scheduler.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	firstSink := &fakeNotificationSink{}
+	firstSink := &fakeNotificationSink{store: st}
 	first := NewWithDependencies(st, checker.NewRegistry(), nil, firstSink, logger)
 	cert := &model.CertificateInfo{Fingerprint: "restart-fp", Issuer: "CA", NotAfter: now.Add(2 * time.Hour)}
 	first.apply(t.Context(), outcome{
@@ -253,7 +253,7 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 		t.Fatalf("MonitorByID: %v", err)
 	}
 
-	secondSink := &fakeNotificationSink{}
+	secondSink := &fakeNotificationSink{store: st}
 	second := NewWithDependencies(st, checker.NewRegistry(), nil, secondSink, logger)
 	second.apply(t.Context(), outcome{
 		monitorID: id,

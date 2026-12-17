@@ -62,7 +62,7 @@ func TestOutboxExpansionDefersDeliveryToSender(t *testing.T) {
 		MonitorName: "Outbox", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusDown, Message: "boom", OccurredAt: time.Now().UTC(),
 	}
-	if err := service.dispatch(t.Context(), notification, false); err != nil {
+	if err := service.dispatch(t.Context(), notification, true); err != nil {
 		t.Fatalf("expand dispatch: %v", err)
 	}
 	if hits.Load() != 0 {

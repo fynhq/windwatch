@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 	"modernc.org/sqlite"
 )
 
@@ -20,17 +21,18 @@ const notificationChannelSelect = `
 	FROM notification_channels
 `
 
-func scanNotificationChannel(row scanner) (model.NotificationChannel, error) {
+func (s *Store) scanNotificationChannel(row scanner) (model.NotificationChannel, error) {
 	var (
 		channel     model.NotificationChannel
 		enabled     int
+		webhookURL  string
 		proxyID     sql.NullInt64
 		createdAtMS int64
 		updatedAtMS int64
 	)
 	err := row.Scan(
 		&channel.ID, &channel.Name, &channel.Type, &channel.Language, &enabled,
-		&channel.TelegramChatIDs, &channel.WebhookURL, &channel.WebhookFormat, &channel.SecretEnc,
+		&channel.TelegramChatIDs, &webhookURL, &channel.WebhookFormat, &channel.SecretEnc,
 		&proxyID, &createdAtMS, &updatedAtMS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -38,6 +40,10 @@ func scanNotificationChannel(row scanner) (model.NotificationChannel, error) {
 	}
 	if err != nil {
 		return model.NotificationChannel{}, fmt.Errorf("scan notification channel: %w", err)
+	}
+	channel.WebhookURL, err = s.decodeWebhookURL(webhookURL)
+	if err != nil {
+		return model.NotificationChannel{}, err
 	}
 	channel.Enabled = enabled != 0
 	if proxyID.Valid {
@@ -49,6 +55,73 @@ func scanNotificationChannel(row scanner) (model.NotificationChannel, error) {
 	return channel, nil
 }
 
+func (s *Store) encodeWebhookURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || s.cipher == nil || secret.IsCiphertext(value) {
+		return value, nil
+	}
+	encrypted, err := s.cipher.Encrypt(value)
+	if err != nil {
+		return "", fmt.Errorf("encrypt webhook URL: %w", err)
+	}
+	return encrypted, nil
+}
+
+func (s *Store) decodeWebhookURL(value string) (string, error) {
+	if value == "" || s.cipher == nil || !secret.IsCiphertext(value) {
+		return value, nil
+	}
+	decrypted, err := s.cipher.Decrypt(value)
+	if err != nil {
+		return "", fmt.Errorf("decrypt webhook URL: %w", err)
+	}
+	return decrypted, nil
+}
+
+func (s *Store) EncryptLegacyWebhookURLs(ctx context.Context) error {
+	if s.cipher == nil {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id, webhook_url FROM notification_channels WHERE webhook_url <> ''")
+	if err != nil {
+		return fmt.Errorf("list webhook URLs: %w", err)
+	}
+	type legacyChannel struct {
+		id         int64
+		webhookURL string
+	}
+	var legacy []legacyChannel
+	for rows.Next() {
+		var entry legacyChannel
+		if err := rows.Scan(&entry.id, &entry.webhookURL); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan webhook URL: %w", err)
+		}
+		if !secret.IsCiphertext(entry.webhookURL) {
+			legacy = append(legacy, entry)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate webhook URLs: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close webhook URLs: %w", err)
+	}
+	for _, entry := range legacy {
+		encrypted, err := s.encodeWebhookURL(entry.webhookURL)
+		if err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx,
+			"UPDATE notification_channels SET webhook_url = ? WHERE id = ?", encrypted, entry.id,
+		); err != nil {
+			return fmt.Errorf("update webhook URL: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *Store) ListNotificationChannels(ctx context.Context) ([]model.NotificationChannel, error) {
 	rows, err := s.reader().QueryContext(ctx, notificationChannelSelect+" ORDER BY id ASC")
 	if err != nil {
@@ -58,7 +131,7 @@ func (s *Store) ListNotificationChannels(ctx context.Context) ([]model.Notificat
 
 	var channels []model.NotificationChannel
 	for rows.Next() {
-		channel, err := scanNotificationChannel(rows)
+		channel, err := s.scanNotificationChannel(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -71,15 +144,19 @@ func (s *Store) ListNotificationChannels(ctx context.Context) ([]model.Notificat
 }
 
 func (s *Store) NotificationChannelByID(ctx context.Context, id int64) (model.NotificationChannel, error) {
-	return scanNotificationChannel(s.reader().QueryRowContext(ctx, notificationChannelSelect+" WHERE id = ?", id))
+	return s.scanNotificationChannel(s.reader().QueryRowContext(ctx, notificationChannelSelect+" WHERE id = ?", id))
 }
 
 type notificationChannelExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func insertNotificationChannel(ctx context.Context, exec notificationChannelExecer, channel model.NotificationChannel, now time.Time) (int64, error) {
+func (s *Store) insertNotificationChannel(ctx context.Context, exec notificationChannelExecer, channel model.NotificationChannel, now time.Time) (int64, error) {
 	if err := channel.Validate(); err != nil {
+		return 0, err
+	}
+	webhookURL, err := s.encodeWebhookURL(channel.WebhookURL)
+	if err != nil {
 		return 0, err
 	}
 	result, err := exec.ExecContext(ctx, `
@@ -89,7 +166,7 @@ func insertNotificationChannel(ctx context.Context, exec notificationChannelExec
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		strings.TrimSpace(channel.Name), channel.Type, channel.ResolvedLanguage(), boolInt(channel.Enabled),
-		strings.TrimSpace(channel.TelegramChatIDs), strings.TrimSpace(channel.WebhookURL),
+		strings.TrimSpace(channel.TelegramChatIDs), webhookURL,
 		channel.ResolvedWebhookFormat(), channel.SecretEnc, channel.ProxyID,
 		now.UTC().UnixMilli(), now.UTC().UnixMilli(),
 	)
@@ -107,7 +184,7 @@ func insertNotificationChannel(ctx context.Context, exec notificationChannelExec
 }
 
 func (s *Store) CreateNotificationChannel(ctx context.Context, channel model.NotificationChannel, now time.Time) (int64, error) {
-	return insertNotificationChannel(ctx, s.db, channel, now)
+	return s.insertNotificationChannel(ctx, s.db, channel, now)
 }
 
 func (s *Store) CreateNotificationChannelWithAutoLink(ctx context.Context, channel model.NotificationChannel, now time.Time) (int64, error) {
@@ -121,7 +198,7 @@ func (s *Store) CreateNotificationChannelWithAutoLink(ctx context.Context, chann
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM notification_channels").Scan(&existing); err != nil {
 		return 0, fmt.Errorf("count notification channels: %w", err)
 	}
-	id, err := insertNotificationChannel(ctx, tx, channel, now)
+	id, err := s.insertNotificationChannel(ctx, tx, channel, now)
 	if err != nil {
 		return 0, err
 	}
@@ -140,6 +217,10 @@ func (s *Store) UpdateNotificationChannel(ctx context.Context, channel model.Not
 	if err := channel.Validate(); err != nil {
 		return err
 	}
+	webhookURL, err := s.encodeWebhookURL(channel.WebhookURL)
+	if err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE notification_channels SET
 			name = ?, type = ?, language = ?, enabled = ?, telegram_chat_ids = ?, webhook_url = ?,
@@ -147,7 +228,7 @@ func (s *Store) UpdateNotificationChannel(ctx context.Context, channel model.Not
 		WHERE id = ?
 	`,
 		strings.TrimSpace(channel.Name), channel.Type, channel.ResolvedLanguage(), boolInt(channel.Enabled),
-		strings.TrimSpace(channel.TelegramChatIDs), strings.TrimSpace(channel.WebhookURL),
+		strings.TrimSpace(channel.TelegramChatIDs), webhookURL,
 		channel.ResolvedWebhookFormat(), channel.SecretEnc, channel.ProxyID, now.UTC().UnixMilli(), channel.ID,
 	)
 	if err != nil {

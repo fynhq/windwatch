@@ -23,7 +23,7 @@ func TestLoadOrCreateKeyReportsCreation(t *testing.T) {
 }
 
 func TestCipherRoundTrip(t *testing.T) {
-	key, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "secret.key"))
+	key, _, err := LoadOrCreateKeyWithStatus(filepath.Join(t.TempDir(), "secret.key"))
 	if err != nil {
 		t.Fatalf("LoadOrCreateKey: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestCipherRoundTrip(t *testing.T) {
 		t.Fatalf("Decrypt = %q", plaintext)
 	}
 
-	otherKey, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "secret.key"))
+	otherKey, _, err := LoadOrCreateKeyWithStatus(filepath.Join(t.TempDir(), "secret.key"))
 	if err != nil {
 		t.Fatalf("second LoadOrCreateKey: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestLoadOrCreateKeyConcurrentInitialization(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			key, err := LoadOrCreateKey(path)
+			key, _, err := LoadOrCreateKeyWithStatus(path)
 			if err != nil {
 				errors <- err
 				return
@@ -102,11 +102,11 @@ func TestLoadOrCreateKeyConcurrentInitialization(t *testing.T) {
 
 func TestLoadOrCreateKeyIsStableAndPrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "secret.key")
-	first, err := LoadOrCreateKey(path)
+	first, _, err := LoadOrCreateKeyWithStatus(path)
 	if err != nil {
 		t.Fatalf("LoadOrCreateKey: %v", err)
 	}
-	second, err := LoadOrCreateKey(path)
+	second, _, err := LoadOrCreateKeyWithStatus(path)
 	if err != nil {
 		t.Fatalf("second LoadOrCreateKey: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestLoadOrCreateKeyIsStableAndPrivate(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatalf("Chmod: %v", err)
 	}
-	if _, err := LoadOrCreateKey(path); err != nil {
+	if _, _, err := LoadOrCreateKeyWithStatus(path); err != nil {
 		t.Fatalf("LoadOrCreateKey loose permissions: %v", err)
 	}
 	info, err = os.Stat(path)

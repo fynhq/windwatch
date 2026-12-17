@@ -39,7 +39,7 @@ const (
 )
 
 type NotificationSink interface {
-	Enqueue(notification model.Notification) bool
+	Wake()
 }
 
 type outcome struct {
@@ -91,19 +91,14 @@ type Scheduler struct {
 }
 
 func NewWithDependencies(st *store.Store, registry *checker.Registry, cipher *secret.Cipher, notifier NotificationSink, logger *slog.Logger) *Scheduler {
-	scheduler := New(st, registry, logger)
-	scheduler.cipher = cipher
-	scheduler.notifier = notifier
-	return scheduler
-}
-
-func New(st *store.Store, registry *checker.Registry, logger *slog.Logger) *Scheduler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Scheduler{
 		store:    st,
 		registry: registry,
+		cipher:   cipher,
+		notifier: notifier,
 		log:      logger,
 		now:      time.Now,
 		initialDelay: func(interval time.Duration) time.Duration {
@@ -417,7 +412,7 @@ func (s *Scheduler) executeReserved(ctx context.Context, monitorID int64, genera
 				monitorID: monitorID,
 				result: model.CheckResult{
 					ErrorKind:    model.ErrorKindProxy,
-					ErrorMessage: truncateErrorText(err.Error()),
+					ErrorMessage: model.TruncateErrorText(err.Error()),
 					MetaJSON:     "{}",
 				},
 				checkedAt:  s.now().UTC(),
@@ -485,15 +480,8 @@ func (s *Scheduler) probe(ctx context.Context, monitor model.Monitor, egress *ou
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
-	result, err := s.registry.CheckWithProxy(checkCtx, monitor, egress)
+	result := s.registry.CheckWithProxy(checkCtx, monitor, egress)
 	cancel()
-	if err != nil {
-		result = model.CheckResult{
-			ErrorKind:    model.ErrorKindInternal,
-			ErrorMessage: truncateErrorText(err.Error()),
-			MetaJSON:     "{}",
-		}
-	}
 	if ctx.Err() != nil {
 		return model.CheckResult{}, false
 	}

@@ -100,16 +100,16 @@ func (d *dockerChecker) Type() model.MonitorType {
 	return model.MonitorTypeDocker
 }
 
-func (d *dockerChecker) Check(ctx context.Context, request Request) (model.CheckResult, error) {
+func (d *dockerChecker) Check(ctx context.Context, request Request) model.CheckResult {
 	monitor := request.Monitor
 	if monitor.Docker == nil || strings.TrimSpace(monitor.Docker.Container) == "" {
-		return failure(model.ErrorKindInvalidConfig, "missing Docker configuration"), nil
+		return failure(model.ErrorKindInvalidConfig, "missing Docker configuration")
 	}
 
 	start := time.Now()
 	version, err := d.getAPIVersion(ctx)
 	if err != nil {
-		return failureAt(model.ErrorKindDockerUnavailable, err.Error(), start), nil
+		return failureAt(model.ErrorKindDockerUnavailable, err.Error(), start)
 	}
 
 	container := strings.TrimSpace(monitor.Docker.Container)
@@ -125,7 +125,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 		}
 	}
 	if err != nil {
-		return failureAt(model.ErrorKindDockerUnavailable, err.Error(), start), nil
+		return failureAt(model.ErrorKindDockerUnavailable, err.Error(), start)
 	}
 	meta := dockerMeta{
 		APIVersion:   version,
@@ -144,7 +144,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 			ErrorKind:    model.ErrorKindContainerMissing,
 			ErrorMessage: "container was not found",
 			MetaJSON:     metaJSON,
-		}, nil
+		}
 	}
 	if statusCode < 200 || statusCode >= 300 {
 		return model.CheckResult{
@@ -153,7 +153,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 			ErrorKind:    model.ErrorKindDockerUnavailable,
 			ErrorMessage: fmt.Sprintf("docker API returned HTTP %d", statusCode),
 			MetaJSON:     metaJSON,
-		}, nil
+		}
 	}
 	if !inspect.State.Running || inspect.State.Restarting || inspect.State.Paused {
 		message := "container is not running"
@@ -166,7 +166,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 			ErrorKind:    model.ErrorKindContainerStopped,
 			ErrorMessage: message,
 			MetaJSON:     metaJSON,
-		}, nil
+		}
 	}
 	if monitor.Docker.RequireHealthy && inspect.State.Health != nil {
 		switch inspect.State.Health.Status {
@@ -179,7 +179,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 				ErrorKind:    model.ErrorKindContainerUnhealthy,
 				ErrorMessage: "container health status is " + inspect.State.Health.Status,
 				MetaJSON:     metaJSON,
-			}, nil
+			}
 		}
 	}
 
@@ -187,7 +187,7 @@ func (d *dockerChecker) Check(ctx context.Context, request Request) (model.Check
 		Success:  true,
 		Latency:  time.Since(start),
 		MetaJSON: metaJSON,
-	}, nil
+	}
 }
 
 type dockerMeta struct {

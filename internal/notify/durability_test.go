@@ -26,7 +26,7 @@ func TestTelegramSecretFailureLeavesFailedLog(t *testing.T) {
 		MonitorName: "Broken", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusDown, Message: "boom", OccurredAt: time.Now().UTC(),
 	}
-	if err := service.dispatch(t.Context(), notification); err != nil {
+	if err := service.dispatch(t.Context(), notification, false); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	logs, err := st.RecentNotifications(t.Context(), 10)

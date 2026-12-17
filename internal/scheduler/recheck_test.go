@@ -140,7 +140,7 @@ func TestApplyUsesFirstFailureForDownEvent(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
 	checkedAt := now.Add(10 * time.Second)
 	s.apply(t.Context(), outcome{
 		monitorID:        id,

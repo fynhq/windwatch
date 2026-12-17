@@ -124,10 +124,10 @@ func proxyTransportKey(cfg *proxy.Config) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckResult, error) {
+func (c *httpChecker) Check(ctx context.Context, request Request) model.CheckResult {
 	monitor := request.Monitor
 	if monitor.HTTP == nil {
-		return failure(model.ErrorKindInvalidConfig, "missing HTTP configuration"), nil
+		return failure(model.ErrorKindInvalidConfig, "missing HTTP configuration")
 	}
 	cfg := *monitor.HTTP
 	method := strings.ToUpper(strings.TrimSpace(cfg.Method))
@@ -137,13 +137,13 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSpace(cfg.URL), nil)
 	if err != nil {
-		return failure(model.ErrorKindInvalidConfig, err.Error()), nil
+		return failure(model.ErrorKindInvalidConfig, err.Error())
 	}
 	req.Header.Set("User-Agent", "WindWatch-Monitor")
 
 	transport, err := c.transportFor(monitor, request.Proxy)
 	if err != nil {
-		return failure(model.ErrorKindInvalidConfig, err.Error()), nil
+		return failure(model.ErrorKindInvalidConfig, err.Error())
 	}
 
 	policy := redirectPolicy(cfg.FollowRedirects)
@@ -161,7 +161,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 	response, err := client.Do(req)
 	if err != nil {
 		kind, message := classifyError(err)
-		return failureAt(kind, message, start), nil
+		return failureAt(kind, message, start)
 	}
 	defer response.Body.Close()
 
@@ -179,7 +179,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 			ErrorMessage: "proxy authentication required",
 			MetaJSON:     metaJSON,
 			Certificate:  certificate,
-		}, nil
+		}
 	}
 	if !model.StatusMatches(cfg.ExpectedStatus, response.StatusCode) {
 		return model.CheckResult{
@@ -190,7 +190,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 			ErrorMessage: fmt.Sprintf("unexpected HTTP status %d", response.StatusCode),
 			MetaJSON:     metaJSON,
 			Certificate:  certificate,
-		}, nil
+		}
 	}
 
 	if method != http.MethodHead {
@@ -206,7 +206,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 					ErrorMessage: message,
 					MetaJSON:     metaJSON,
 					Certificate:  certificate,
-				}, nil
+				}
 			}
 			if !found {
 				message := "expected keyword was not found"
@@ -221,7 +221,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 					ErrorMessage: message,
 					MetaJSON:     metaJSON,
 					Certificate:  certificate,
-				}, nil
+				}
 			}
 		} else {
 			if _, err := io.CopyN(io.Discard, response.Body, maxDiscardBodyBytes); err != nil && !errors.Is(err, io.EOF) {
@@ -234,7 +234,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 					ErrorMessage: message,
 					MetaJSON:     metaJSON,
 					Certificate:  certificate,
-				}, nil
+				}
 			}
 		}
 	}
@@ -245,7 +245,7 @@ func (c *httpChecker) Check(ctx context.Context, request Request) (model.CheckRe
 		HTTPStatus:  response.StatusCode,
 		MetaJSON:    metaJSON,
 		Certificate: certificate,
-	}, nil
+	}
 }
 
 func bodyContainsKeyword(body io.Reader, keyword string) (found, truncated bool, err error) {
@@ -319,7 +319,7 @@ func redirectPolicy(follow bool) func(*http.Request, []*http.Request) error {
 		}
 	}
 	return func(_ *http.Request, via []*http.Request) error {
-		if len(via) >= maxRedirects {
+		if len(via) > maxRedirects {
 			return errTooManyRedirects
 		}
 		return nil

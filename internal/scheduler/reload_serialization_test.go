@@ -34,7 +34,7 @@ func newReloadFixture(t *testing.T) (*Scheduler, *store.Store, int64, time.Time)
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
-	s := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.now = func() time.Time { return now }
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := s.Start(ctx); err != nil {

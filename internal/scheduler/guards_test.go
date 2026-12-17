@@ -126,7 +126,7 @@ func TestDrainResultsConsumesMoreThanChannelCapacity(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
 	s.inflight[id] = struct{}{}
 	total := resultBuffer + 4
 	producerDone := make(chan struct{})
@@ -175,7 +175,7 @@ func TestExecuteDiscardsDisabledMonitor(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
 	s.execute(t.Context(), id)
 
 	stats, err := st.UptimeStats(t.Context(), id, now.Add(-time.Minute))
@@ -210,7 +210,7 @@ func TestShutdownDrainsResultsQueuedByWorkers(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
 	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := s.Start(ctx); err != nil {

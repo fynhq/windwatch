@@ -139,6 +139,13 @@ type CertificateInfo struct {
 	NotAfter    time.Time
 }
 
+func (c *CertificateInfo) DaysUntil(at time.Time) int {
+	if c == nil || c.NotAfter.IsZero() {
+		return 0
+	}
+	return int(c.NotAfter.Sub(at).Hours() / 24)
+}
+
 type CheckResult struct {
 	Success      bool
 	Latency      time.Duration

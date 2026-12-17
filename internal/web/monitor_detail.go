@@ -34,29 +34,21 @@ func (s *Server) handleMonitorDetail(w http.ResponseWriter, r *http.Request, aut
 	}
 
 	now := s.now().UTC()
-	stats24, err := s.store.UptimeStats(r.Context(), id, now.Add(-24*time.Hour))
-	if err != nil {
-		s.log.Error("load 24h stats", "monitor_id", id, "error", err)
-		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
-		return
-	}
-	stats7d, err := s.store.UptimeStats(r.Context(), id, now.Add(-7*24*time.Hour))
-	if err != nil {
-		s.log.Error("load 7d stats", "monitor_id", id, "error", err)
-		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
-		return
-	}
 	combined, err := s.store.UptimeStatsForMonitorsCombinedMany(r.Context(), []int64{id}, []time.Time{
+		now.Add(-24 * time.Hour),
+		now.Add(-7 * 24 * time.Hour),
 		longRangeStart(now, 30),
 		longRangeStart(now, 90),
 	}, now)
 	if err != nil {
-		s.log.Error("load long-range stats", "monitor_id", id, "error", err)
+		s.log.Error("load monitor uptime stats", "monitor_id", id, "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
 	}
-	stats30 := combined[0][id]
-	stats90 := combined[1][id]
+	stats24 := combined[0][id]
+	stats7d := combined[1][id]
+	stats30 := combined[2][id]
+	stats90 := combined[3][id]
 	buckets, err := s.store.HourlyBucketsForMonitor(r.Context(), id, now.Add(-24*time.Hour))
 	if err != nil {
 		s.log.Error("load detail buckets", "monitor_id", id, "error", err)
@@ -107,7 +99,7 @@ func (s *Server) populateMonitorExtras(r *http.Request, view *monitorDetailView,
 		if monitor.HTTP.CertCheck {
 			view.CertEnabled = true
 			if cert, err := s.store.LatestCertificate(r.Context(), monitor.ID); err == nil {
-				days := int(cert.NotAfter.Sub(now).Hours() / 24)
+				days := cert.DaysUntil(now)
 				view.Cert = &certificateDetailView{
 					Issuer:      cert.Issuer,
 					Subject:     cert.Subject,

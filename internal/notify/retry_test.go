@@ -210,7 +210,7 @@ func TestFailedNotificationIsScheduledAndRetried(t *testing.T) {
 		Message:       "connection refused",
 		OccurredAt:    time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {
@@ -271,8 +271,8 @@ func TestFailedDownRetainsOrderBeforeUp(t *testing.T) {
 		MonitorName: "Example", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusUp, OccurredAt: now, Downtime: time.Minute, DowntimeStart: now.Add(-time.Minute), DowntimeCycles: 1,
 	}
-	service.dispatch(t.Context(), down)
-	service.dispatch(t.Context(), up)
+	service.dispatch(t.Context(), down, false)
+	service.dispatch(t.Context(), up, false)
 
 	mu.Lock()
 	sent := append([]string(nil), events...)
@@ -315,7 +315,7 @@ func TestNotificationRetryStopsAtAttemptLimit(t *testing.T) {
 
 	channel := createTestChannel(t, service, st, "Limit hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()))
+	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()), false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {
@@ -346,7 +346,7 @@ func TestPermanentNotificationFailureIsNotRetried(t *testing.T) {
 
 	channel := createTestChannel(t, service, st, "Permanent hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()))
+	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()), false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "failed" || entry.Attempts != 1 {
@@ -367,7 +367,7 @@ func TestRetryAfterSchedulesNotificationBackoff(t *testing.T) {
 
 	channel := createTestChannel(t, service, st, "RetryAfter hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()))
+	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()), false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {

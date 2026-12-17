@@ -272,7 +272,7 @@ func (s *Service) attemptEntry(ctx context.Context, entry model.NotificationLog)
 }
 
 func (s *Service) failExpired(ctx context.Context, entry model.NotificationLog, reason string) {
-	errorText := truncateError(entry.Error)
+	errorText := model.TruncateErrorText(entry.Error)
 	if strings.TrimSpace(errorText) == "" {
 		errorText = reason
 	}
@@ -289,7 +289,7 @@ func (s *Service) recordFailure(ctx context.Context, entry model.NotificationLog
 	}
 	now := time.Now().UTC()
 	completed := entry.Attempts + 1
-	errorText := truncateError(sendErr.Error())
+	errorText := model.TruncateErrorText(sendErr.Error())
 	maxAttempts := s.retryMaxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = 24

@@ -31,7 +31,7 @@ func newPushExpiryFixture(t *testing.T, now time.Time, failThreshold, recoverThr
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
-	s := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.now = func() time.Time { return now }
 	return s, st, id
 }

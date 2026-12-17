@@ -101,6 +101,7 @@ func newWebTestServer(t *testing.T) (*Server, *store.Store, *httptest.Server) {
 	if err != nil {
 		t.Fatalf("secret.NewCipher: %v", err)
 	}
+	st.SetCipher(cipher)
 	srv, err := New(st, catalogs, &fakeScheduler{st: st}, &fakeNotifier{}, cipher, nil, logger, "test")
 	if err != nil {
 		t.Fatalf("web.New: %v", err)

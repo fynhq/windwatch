@@ -136,11 +136,7 @@ func (s *Service) wakeDelivery() {
 	}
 }
 
-func (s *Service) dispatch(ctx context.Context, notification model.Notification, deliver ...bool) error {
-	deliverNow := true
-	if len(deliver) > 0 {
-		deliverNow = deliver[0]
-	}
+func (s *Service) dispatch(ctx context.Context, notification model.Notification, expandOnly bool) error {
 	config, err := LoadConfig(ctx, s.store)
 	if err != nil {
 		s.log.Error("load notification settings", "error", err)
@@ -167,7 +163,7 @@ func (s *Service) dispatch(ctx context.Context, notification model.Notification,
 		if !channel.Enabled {
 			continue
 		}
-		if err := s.sendChannel(ctx, config, channel, notification, deliverNow); err != nil {
+		if err := s.sendChannel(ctx, config, channel, notification, !expandOnly); err != nil {
 			s.log.Warn("send notification", "channel_id", channel.ID, "monitor_id", notification.MonitorID, "kind", notification.Kind, "error", err)
 			if channelErr == nil {
 				channelErr = err
@@ -279,7 +275,7 @@ func (s *Service) renderBase(language string, location *time.Location, notificat
 		if notification.Cert == nil {
 			return translator.Tf("notify.down", notification.MonitorName, target, notification.Message, formatTime(notification.OccurredAt, location))
 		}
-		days := int(notification.Cert.NotAfter.Sub(notification.OccurredAt).Hours() / 24)
+		days := notification.Cert.DaysUntil(notification.OccurredAt)
 		return translator.Tf("notify.warnCert",
 			notification.MonitorName,
 			target,
@@ -392,8 +388,4 @@ func formatTimeRange(start, end time.Time, location *time.Location) (string, str
 		endText = end.In(location).Format("15:04:05")
 	}
 	return startText, endText
-}
-
-func truncateError(value string) string {
-	return model.TruncateText(value, 512)
 }

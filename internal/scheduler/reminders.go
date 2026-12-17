@@ -121,7 +121,7 @@ func (s *Scheduler) processReminders(
 		s.log.Error("persist reminder notification", "monitor_id", monitor.ID, "kind", currentKind, "error", err)
 		return
 	}
-	s.wakeNotifications([]model.Notification{notification})
+	s.wakeNotifications()
 	s.log.Info("reminder notification enqueued", "monitor_id", monitor.ID, "kind", currentKind, "sequence", sequence, "total", count, "next_at", checkedAt.Add(interval).UTC().Format(time.RFC3339))
 }
 

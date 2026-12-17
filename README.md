@@ -112,9 +112,9 @@ curl -fsS https://windwatch.example.com/api/push/REPLACE_WITH_TOKEN
 
 ## Notifications
 
-WindWatch notifies on `DOWN`, recovery, and certificate expiry warnings. Add methods under **Settings → Notifications**; names must be unique. Telegram uses a bot token and admin chat IDs. Webhooks support Generic, DingTalk, WeCom, and Feishu; Generic sends versioned JSON with event, monitor, message, text, and timestamp, and can be signed; DingTalk and Feishu support their platform signatures. Each method has its own optional proxy, language, and **Test** action. Each monitor selects methods and repeat reminders; turning notifications off keeps the selection but pauses delivery.
+WindWatch notifies on `DOWN`, recovery, and certificate expiry warnings. Add methods under **Settings → Notifications**; names must be unique. Telegram uses a bot token and admin chat IDs. Webhooks support Generic, DingTalk, WeCom, and Feishu; Generic sends versioned JSON with event, status, monitor, text, message, and `occurred_at`, and can be signed; DingTalk and Feishu support their platform signatures. Each method has its own optional proxy, language, and **Test** action. Each monitor selects methods and repeat reminders; turning notifications off keeps the selection but pauses delivery.
 
-Delivery is attempted once immediately; retryable failures are queued and retried with backoff for up to about one hour. State alerts keep their order per monitor, method, and target; duplicate events are deduplicated; non-retryable errors fail immediately. **Settings → Delivery log** shows the last 100 attempts for 365 days. Notification language is independent of the UI language.
+The sender worker attempts each pending delivery immediately; retryable failures are retried with backoff for up to about one hour. State alerts keep their order per monitor, method, and target; duplicate events are deduplicated; non-retryable errors fail immediately. **Settings → Delivery log** shows the last 100 attempts for 365 days. Notification language is independent of the UI language.
 
 ## Operations
 
@@ -266,9 +266,9 @@ curl -fsS https://windwatch.example.com/api/push/REPLACE_WITH_TOKEN
 
 ## 通知
 
-WindWatch 在 `DOWN`、恢复和证书临期时通知。通知方式在**设置 → 通知**中添加，名称唯一。Telegram 使用 Bot Token 和管理员 Chat ID；Webhook 支持通用、钉钉、企微和飞书，通用格式发送包含事件、监控、消息、文本和时间戳的版本化 JSON，并可签名，钉钉和飞书使用平台签名参数。每种方式独立配置代理、语言和**测试**按钮；每个监控选择通知方式和重复提醒，关闭通知只暂停发送、不丢失选择。
+WindWatch 在 `DOWN`、恢复和证书临期时通知。通知方式在**设置 → 通知**中添加，名称唯一。Telegram 使用 Bot Token 和管理员 Chat ID；Webhook 支持通用、钉钉、企微和飞书，通用格式发送包含事件、状态、监控、文本、消息和 `occurred_at` 时间戳的版本化 JSON，并可签名，钉钉和飞书使用平台签名参数。每种方式独立配置代理、语言和**测试**按钮；每个监控选择通知方式和重复提醒，关闭通知只暂停发送、不丢失选择。
 
-发送先立即尝试一次，可重试失败会按退避在后台重试，最长约 1 小时；同一监控、方式和目标的状态告警保持顺序，重复事件去重，不可重试错误立即失败。**设置 → 发送记录**显示最近 100 条，保留 365 天；通知语言独立于界面语言。
+展开后发送 worker 立即尝试一次，可重试失败按退避在后台重试，最长约 1 小时；同一监控、方式和目标的状态告警保持顺序，重复事件去重，不可重试错误立即失败。**设置 → 发送记录**显示最近 100 条，保留 365 天；通知语言独立于界面语言。
 
 ## 运维
 

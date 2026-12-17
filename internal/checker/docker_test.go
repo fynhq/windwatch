@@ -81,39 +81,39 @@ func TestDockerChecker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	result, err := registry.CheckWithProxy(ctx, dockerMonitor("healthy", true), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("healthy result=%+v err=%v", result, err)
+	result := registry.CheckWithProxy(ctx, dockerMonitor("healthy", true), nil)
+	if !result.Success {
+		t.Fatalf("healthy result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, dockerMonitor("starting", true), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("starting result=%+v err=%v", result, err)
+	result = registry.CheckWithProxy(ctx, dockerMonitor("starting", true), nil)
+	if !result.Success {
+		t.Fatalf("starting result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, dockerMonitor("unhealthy", true), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindContainerUnhealthy {
-		t.Fatalf("unhealthy result=%+v err=%v", result, err)
+	result = registry.CheckWithProxy(ctx, dockerMonitor("unhealthy", true), nil)
+	if result.Success || result.ErrorKind != model.ErrorKindContainerUnhealthy {
+		t.Fatalf("unhealthy result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, dockerMonitor("stopped", true), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindContainerStopped {
-		t.Fatalf("stopped result=%+v err=%v", result, err)
+	result = registry.CheckWithProxy(ctx, dockerMonitor("stopped", true), nil)
+	if result.Success || result.ErrorKind != model.ErrorKindContainerStopped {
+		t.Fatalf("stopped result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, dockerMonitor("paused", true), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindContainerStopped {
-		t.Fatalf("paused result=%+v err=%v", result, err)
+	result = registry.CheckWithProxy(ctx, dockerMonitor("paused", true), nil)
+	if result.Success || result.ErrorKind != model.ErrorKindContainerStopped {
+		t.Fatalf("paused result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, dockerMonitor("plain", true), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("plain running result=%+v err=%v", result, err)
+	result = registry.CheckWithProxy(ctx, dockerMonitor("plain", true), nil)
+	if !result.Success {
+		t.Fatalf("plain running result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, dockerMonitor("missing", true), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindContainerMissing {
-		t.Fatalf("missing result=%+v err=%v", result, err)
+	result = registry.CheckWithProxy(ctx, dockerMonitor("missing", true), nil)
+	if result.Success || result.ErrorKind != model.ErrorKindContainerMissing {
+		t.Fatalf("missing result=%+v", result)
 	}
 }
 
@@ -128,10 +128,7 @@ func TestDockerCheckerUnavailable(t *testing.T) {
 	registry := NewRegistryWithDockerHost("tcp://127.0.0.1:1")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	result, err := registry.CheckWithProxy(ctx, dockerMonitor("anything", false), nil)
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
+	result := registry.CheckWithProxy(ctx, dockerMonitor("anything", false), nil)
 	if result.Success || result.ErrorKind != model.ErrorKindDockerUnavailable {
 		t.Fatalf("unexpected result: %+v", result)
 	}

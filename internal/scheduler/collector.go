@@ -185,7 +185,9 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 			"status", nextState.Status,
 		)
 	}
-	s.wakeNotifications(notifications)
+	if len(notifications) > 0 {
+		s.wakeNotifications()
+	}
 
 	if notificationDataAvailable {
 		reminderGuard := store.ReminderGuard{
@@ -197,18 +199,9 @@ func (s *Scheduler) apply(ctx context.Context, job outcome) {
 	}
 }
 
-func (s *Scheduler) wakeNotifications(notifications []model.Notification) {
-	if s.notifier == nil || len(notifications) == 0 {
-		return
-	}
-	if waker, ok := s.notifier.(interface{ Wake() }); ok {
-		waker.Wake()
-		return
-	}
-	for _, notification := range notifications {
-		if !s.notifier.Enqueue(notification) {
-			s.log.Warn("wake notification outbox", "monitor_id", notification.MonitorID, "kind", notification.Kind)
-		}
+func (s *Scheduler) wakeNotifications() {
+	if s.notifier != nil {
+		s.notifier.Wake()
 	}
 }
 
@@ -250,10 +243,6 @@ func outageCycles(downtime, interval time.Duration, monitorType model.MonitorTyp
 	return cycles
 }
 
-func truncateErrorText(value string) string {
-	return model.TruncateText(value, 512)
-}
-
 type auxWarning struct {
 	active bool
 }
@@ -264,8 +253,7 @@ func (s *Scheduler) auxiliaryWarning(monitor model.Monitor, result model.CheckRe
 	}
 	cfg := monitor.HTTP
 	if cfg.CertCheck && result.Certificate != nil && !result.Certificate.NotAfter.IsZero() {
-		days := int(result.Certificate.NotAfter.Sub(s.now()).Hours() / 24)
-		if days <= cfg.CertWarnDays {
+		if result.Certificate.DaysUntil(s.now()) <= cfg.CertWarnDays {
 			return auxWarning{active: true}
 		}
 	}

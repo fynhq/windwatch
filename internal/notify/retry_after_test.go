@@ -25,7 +25,7 @@ func TestLongRetryAfterDefersWithoutConsumingAttempt(t *testing.T) {
 		MonitorName: "Example", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusDown, Message: "flood", OccurredAt: time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 0 {
@@ -51,7 +51,7 @@ func TestShortRetryAfterConsumesAttempt(t *testing.T) {
 		MonitorName: "Example", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusDown, Message: "brief", OccurredAt: time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {
@@ -78,7 +78,7 @@ func TestRetryAfterBeyondWindowFails(t *testing.T) {
 		MonitorName: "Example", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusDown, Message: "window", OccurredAt: time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "failed" {
@@ -99,7 +99,7 @@ func TestRequestTimeoutIsRetryable(t *testing.T) {
 		MonitorName: "Example", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusDown, Message: "timeout", OccurredAt: time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {

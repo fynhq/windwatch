@@ -438,7 +438,7 @@ func (s *Service) genericWebhookBody(notification model.Notification, text strin
 			"fingerprint":    notification.Cert.Fingerprint,
 			"issuer":         notification.Cert.Issuer,
 			"not_after":      notification.Cert.NotAfter.UTC().Format(time.RFC3339),
-			"days_remaining": int(notification.Cert.NotAfter.Sub(notification.OccurredAt).Hours() / 24),
+			"days_remaining": notification.Cert.DaysUntil(notification.OccurredAt),
 		}
 	}
 	if len(details) > 0 {

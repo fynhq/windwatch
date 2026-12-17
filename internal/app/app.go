@@ -74,6 +74,10 @@ func New(cfg config.Config, logger *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create secret cipher: %w", err)
 	}
+	st.SetCipher(cipher)
+	if err := st.EncryptLegacyWebhookURLs(context.Background()); err != nil {
+		return nil, fmt.Errorf("encrypt legacy webhook URLs: %w", err)
+	}
 	notificationService := notify.New(st, cipher, catalogs, logger)
 	monitorScheduler := scheduler.NewWithDependencies(st, checker.NewRegistry(), cipher, notificationService, logger)
 	webServer, err := web.New(st, catalogs, monitorScheduler, notificationService, cipher, cfg.TrustedProxies, logger, version.Version)

@@ -41,6 +41,15 @@ func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	now := time.Now().UTC()
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	cipher, err := secret.NewCipher(key)
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	st.SetCipher(cipher)
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "hook", Type: model.NotificationChannelWebhook, Language: "en", Enabled: true,
 		WebhookURL: receiver.URL, WebhookFormat: model.WebhookFormatGeneric,
@@ -59,14 +68,6 @@ func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 
-	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i)
-	}
-	cipher, err := secret.NewCipher(key)
-	if err != nil {
-		t.Fatalf("NewCipher: %v", err)
-	}
 	catalogs, err := i18n.Load()
 	if err != nil {
 		t.Fatalf("i18n.Load: %v", err)

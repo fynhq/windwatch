@@ -13,13 +13,11 @@ import (
 	outboundproxy "github.com/fynhq/windwatch/internal/proxy"
 )
 
-const maxErrorMessageBytes = 512
-
 func classifyError(err error) (string, string) {
 	if err == nil {
 		return "", ""
 	}
-	message := truncateMessage(err.Error())
+	message := model.TruncateErrorText(err.Error())
 
 	if errors.Is(err, outboundproxy.ErrProxyFailure) {
 		return model.ErrorKindProxy, message
@@ -67,8 +65,4 @@ func classifyError(err error) (string, string) {
 		return model.ErrorKindTLS, message
 	}
 	return model.ErrorKindNetwork, message
-}
-
-func truncateMessage(message string) string {
-	return model.TruncateText(message, maxErrorMessageBytes)
 }

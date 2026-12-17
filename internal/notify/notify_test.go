@@ -37,6 +37,7 @@ func testNotifyService(t *testing.T) (*Service, *store.Store) {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
+	st.SetCipher(cipher)
 	catalogs, err := i18n.Load()
 	if err != nil {
 		t.Fatalf("i18n.Load: %v", err)
@@ -121,8 +122,8 @@ func TestTelegramTestAndDispatchDedupe(t *testing.T) {
 		Message:       "connection refused",
 		OccurredAt:    time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
+	service.dispatch(t.Context(), notification, false)
 	if telegramHits.Load() != 4 {
 		t.Fatalf("telegram hits after two dispatches = %d, want 4 (2 chats once)", telegramHits.Load())
 	}
@@ -179,7 +180,7 @@ func TestChannelLanguageControlsRenderedMessage(t *testing.T) {
 		Message:       "connection refused",
 		OccurredAt:    time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
 
 	var english, chinese string
 	for i := 0; i < 2; i++ {
@@ -247,8 +248,8 @@ func TestWebhookTestAndHMAC(t *testing.T) {
 		Status: model.StatusWarning, OccurredAt: time.Now().UTC(),
 		Cert: &model.CertificateInfo{Fingerprint: "fp", Issuer: "Test CA", NotAfter: time.Now().Add(10 * 24 * time.Hour)},
 	}
-	service.dispatch(t.Context(), notification)
-	service.dispatch(t.Context(), notification)
+	service.dispatch(t.Context(), notification, false)
+	service.dispatch(t.Context(), notification, false)
 	if hits.Load() != 2 {
 		t.Fatalf("webhook hits after dedupe = %d, want 2", hits.Load())
 	}

@@ -67,7 +67,7 @@ func (s *Service) processOutbox(ctx context.Context) {
 				s.deleteOutbox(ctx, entry.ID)
 				continue
 			}
-			if err := s.dispatch(ctx, notification, false); err != nil {
+			if err := s.dispatch(ctx, notification, true); err != nil {
 				if ctx.Err() != nil {
 					return
 				}
@@ -79,7 +79,7 @@ func (s *Service) processOutbox(ctx context.Context) {
 					continue
 				}
 				nextAt := time.Now().UTC().Add(defaultRetryDelay(attempts))
-				if err := s.store.RescheduleNotificationOutbox(ctx, entry.ID, truncateError(err.Error()), attempts, nextAt); err != nil {
+				if err := s.store.RescheduleNotificationOutbox(ctx, entry.ID, model.TruncateErrorText(err.Error()), attempts, nextAt); err != nil {
 					s.log.Error("reschedule notification outbox", "outbox_id", entry.ID, "error", err)
 					return
 				}

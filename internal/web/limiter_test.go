@@ -56,6 +56,7 @@ func TestLimitersBoundKeyCardinality(t *testing.T) {
 
 	push := newPushLimiter()
 	push.maxKeys = 2
+	push.ip.maxKeys = 2
 	if !push.allowIP("one", now) || !push.allowIP("two", now) || push.allowIP("overflow", now) {
 		t.Fatal("push IP limiter did not enforce key capacity")
 	}

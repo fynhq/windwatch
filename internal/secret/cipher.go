@@ -19,9 +19,8 @@ type Cipher struct {
 	aead cipher.AEAD
 }
 
-func LoadOrCreateKey(path string) ([]byte, error) {
-	key, _, err := LoadOrCreateKeyWithStatus(path)
-	return key, err
+func IsCiphertext(value string) bool {
+	return strings.HasPrefix(value, cipherPrefix) || strings.HasPrefix(value, purposeCipherPrefix)
 }
 
 func LoadOrCreateKeyWithStatus(path string) ([]byte, bool, error) {

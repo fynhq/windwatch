@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -18,14 +20,24 @@ import (
 
 type fakeNotificationSink struct {
 	mu            sync.Mutex
+	store         *store.Store
 	notifications []model.Notification
 }
 
-func (f *fakeNotificationSink) Enqueue(notification model.Notification) bool {
+func (f *fakeNotificationSink) Wake() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.notifications = append(f.notifications, notification)
-	return true
+	entries, err := f.store.DueNotificationOutbox(context.Background(), time.Now().UTC().Add(24*time.Hour), 500)
+	if err != nil || len(entries) <= len(f.notifications) {
+		return
+	}
+	for _, entry := range entries[len(f.notifications):] {
+		var notification model.Notification
+		if err := json.Unmarshal([]byte(entry.Payload), &notification); err != nil {
+			continue
+		}
+		f.notifications = append(f.notifications, notification)
+	}
 }
 
 func (f *fakeNotificationSink) snapshot() []model.Notification {
@@ -52,7 +64,7 @@ func newNotificationTestScheduler(t *testing.T) (*Scheduler, *store.Store, *fake
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sink := &fakeNotificationSink{}
+	sink := &fakeNotificationSink{store: st}
 	s := NewWithDependencies(st, checker.NewRegistry(), nil, sink, logger)
 	return s, st, sink, channelID
 }
@@ -68,7 +80,7 @@ func TestApplyDoesNotPersistStateChangeWhenChannelLookupFails(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sink := &fakeNotificationSink{}
+	sink := &fakeNotificationSink{store: st}
 	s := NewWithDependencies(st, checker.NewRegistry(), nil, sink, logger)
 	now := time.Now().UTC().Truncate(time.Second)
 	monitor := schedulerTestMonitor("https://example.com")
@@ -283,7 +295,8 @@ func TestApplyEnqueuesWarningNotificationsOnce(t *testing.T) {
 		t.Fatalf("certificate notifications = %d, want 1", len(sink.notifications))
 	}
 	warning := sink.notifications[0]
-	if warning.Kind != model.EventWarnCert || warning.Status != model.StatusWarning || warning.Cert != cert {
+	if warning.Kind != model.EventWarnCert || warning.Status != model.StatusWarning ||
+		warning.Cert == nil || warning.Cert.Fingerprint != cert.Fingerprint {
 		t.Fatalf("unexpected certificate warning: %+v", warning)
 	}
 	if !strings.HasPrefix(warning.Key, "warn_cert:"+strconv.FormatInt(certID, 10)+":abc123:30:") {
@@ -313,7 +326,8 @@ func TestApplyEnqueuesWarningNotificationsOnce(t *testing.T) {
 		result:    model.CheckResult{Success: true, Certificate: renewed},
 		checkedAt: now.Add(2 * time.Minute),
 	})
-	if len(sink.notifications) != 2 || sink.notifications[1].Cert != renewed {
+	if len(sink.notifications) != 2 ||
+		sink.notifications[1].Cert == nil || sink.notifications[1].Cert.Fingerprint != renewed.Fingerprint {
 		t.Fatalf("renewed certificate notifications = %+v", sink.notifications)
 	}
 

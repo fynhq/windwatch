@@ -54,10 +54,7 @@ func TestHTTPCheckerSuccessAndStatus(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	result, err := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, nil), nil)
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
+	result := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, nil), nil)
 	if !result.Success || result.HTTPStatus != http.StatusOK {
 		t.Fatalf("unexpected success result: %+v", result)
 	}
@@ -65,10 +62,7 @@ func TestHTTPCheckerSuccessAndStatus(t *testing.T) {
 		t.Fatalf("missing meta: %q", result.MetaJSON)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL+"/missing", nil), nil)
-	if err != nil {
-		t.Fatalf("Check missing: %v", err)
-	}
+	result = registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL+"/missing", nil), nil)
 	if result.Success || result.ErrorKind != model.ErrorKindInvalidStatus || result.HTTPStatus != http.StatusInternalServerError {
 		t.Fatalf("unexpected status result: %+v", result)
 	}
@@ -83,18 +77,18 @@ func TestHTTPCheckerKeyword(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	result, err := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
+	result := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
 		cfg.Keyword = "hello"
 	}), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("keyword match result=%+v err=%v", result, err)
+	if !result.Success {
+		t.Fatalf("keyword match result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
+	result = registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
 		cfg.Keyword = "missing"
 	}), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindKeywordMissing {
-		t.Fatalf("keyword mismatch result=%+v err=%v", result, err)
+	if result.Success || result.ErrorKind != model.ErrorKindKeywordMissing {
+		t.Fatalf("keyword mismatch result=%+v", result)
 	}
 }
 
@@ -112,16 +106,46 @@ func TestHTTPCheckerRedirectPolicy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	result, err := registry.CheckWithProxy(ctx, monitorWithHTTP(redirect.URL, nil), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("follow redirect result=%+v err=%v", result, err)
+	result := registry.CheckWithProxy(ctx, monitorWithHTTP(redirect.URL, nil), nil)
+	if !result.Success {
+		t.Fatalf("follow redirect result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(ctx, monitorWithHTTP(redirect.URL, func(cfg *model.HTTPConfig) {
+	result = registry.CheckWithProxy(ctx, monitorWithHTTP(redirect.URL, func(cfg *model.HTTPConfig) {
 		cfg.FollowRedirects = false
 	}), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindInvalidStatus {
-		t.Fatalf("no-follow result=%+v err=%v", result, err)
+	if result.Success || result.ErrorKind != model.ErrorKindInvalidStatus {
+		t.Fatalf("no-follow result=%+v", result)
+	}
+}
+
+func TestHTTPCheckerRedirectLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remaining, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
+		if err != nil {
+			http.Error(w, "bad path", http.StatusBadRequest)
+			return
+		}
+		if remaining > 0 {
+			http.Redirect(w, r, "/"+strconv.Itoa(remaining-1), http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	registry := NewRegistry()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	result := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL+"/5", nil), nil)
+	if !result.Success {
+		t.Fatalf("five redirects result=%+v", result)
+	}
+
+	result = registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL+"/6", nil), nil)
+	if result.Success || result.ErrorKind != model.ErrorKindNetwork {
+		t.Fatalf("six redirects result=%+v", result)
 	}
 }
 
@@ -135,10 +159,7 @@ func TestHTTPCheckerTimeoutAndTLS(t *testing.T) {
 	registry := NewRegistry()
 	timeoutCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer cancel()
-	result, err := registry.CheckWithProxy(timeoutCtx, monitorWithHTTP(slow.URL, nil), nil)
-	if err != nil {
-		t.Fatalf("timeout check: %v", err)
-	}
+	result := registry.CheckWithProxy(timeoutCtx, monitorWithHTTP(slow.URL, nil), nil)
 	if result.Success || result.ErrorKind != model.ErrorKindTimeout {
 		t.Fatalf("unexpected timeout result: %+v", result)
 	}
@@ -149,20 +170,14 @@ func TestHTTPCheckerTimeoutAndTLS(t *testing.T) {
 	defer tlsServer.Close()
 	tlsCtx, cancelTLS := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelTLS()
-	result, err = registry.CheckWithProxy(tlsCtx, monitorWithHTTP(tlsServer.URL, nil), nil)
-	if err != nil {
-		t.Fatalf("TLS check: %v", err)
-	}
+	result = registry.CheckWithProxy(tlsCtx, monitorWithHTTP(tlsServer.URL, nil), nil)
 	if result.Success || result.ErrorKind != model.ErrorKindTLS {
 		t.Fatalf("unexpected TLS result: %+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(tlsCtx, monitorWithHTTP(tlsServer.URL, func(cfg *model.HTTPConfig) {
+	result = registry.CheckWithProxy(tlsCtx, monitorWithHTTP(tlsServer.URL, func(cfg *model.HTTPConfig) {
 		cfg.TLSSkipVerify = true
 	}), nil)
-	if err != nil {
-		t.Fatalf("TLS skip verify check: %v", err)
-	}
 	if !result.Success || result.Certificate == nil || result.Certificate.NotAfter.IsZero() {
 		t.Fatalf("expected certificate capture with skip verify: %+v", result)
 	}
@@ -180,11 +195,11 @@ func TestHTTPCheckerHead(t *testing.T) {
 	registry := NewRegistry()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	result, err := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
+	result := registry.CheckWithProxy(ctx, monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
 		cfg.Method = http.MethodHead
 	}), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("HEAD result=%+v err=%v", result, err)
+	if !result.Success {
+		t.Fatalf("HEAD result=%+v", result)
 	}
 }
 
@@ -245,10 +260,10 @@ func TestHTTPConnectionReuse(t *testing.T) {
 	monitor := monitorWithHTTP(server.URL, nil)
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		result, err := registry.CheckWithProxy(ctx, monitor, nil)
+		result := registry.CheckWithProxy(ctx, monitor, nil)
 		cancel()
-		if err != nil || !result.Success {
-			t.Fatalf("check %d result=%+v err=%v", i, result, err)
+		if !result.Success {
+			t.Fatalf("check %d result=%+v", i, result)
 		}
 	}
 
@@ -279,10 +294,7 @@ func TestTCPChecker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	result, err := registry.CheckWithProxy(ctx, monitor, nil)
-	if err != nil {
-		t.Fatalf("TCP check: %v", err)
-	}
+	result := registry.CheckWithProxy(ctx, monitor, nil)
 	if !result.Success {
 		t.Fatalf("TCP check failed: %+v", result)
 	}
@@ -290,10 +302,7 @@ func TestTCPChecker(t *testing.T) {
 
 	deadline := time.Now().Add(time.Second)
 	for {
-		result, err = registry.CheckWithProxy(ctx, monitor, nil)
-		if err != nil {
-			t.Fatalf("closed TCP check: %v", err)
-		}
+		result = registry.CheckWithProxy(ctx, monitor, nil)
 		if !result.Success {
 			break
 		}
@@ -307,10 +316,7 @@ func TestTCPChecker(t *testing.T) {
 func TestRegistryRejectsInvalidConfig(t *testing.T) {
 	registry := NewRegistry()
 	monitor := monitorWithHTTP("ftp://example.com", nil)
-	result, err := registry.CheckWithProxy(context.Background(), monitor, nil)
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
+	result := registry.CheckWithProxy(context.Background(), monitor, nil)
 	if result.Success || result.ErrorKind != model.ErrorKindInvalidConfig {
 		t.Fatalf("unexpected invalid config result: %+v", result)
 	}
@@ -382,18 +388,18 @@ func TestHTTPCheckerKeywordBodyLimit(t *testing.T) {
 	defer server.Close()
 
 	registry := NewRegistry()
-	result, err := registry.CheckWithProxy(t.Context(), monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
+	result := registry.CheckWithProxy(t.Context(), monitorWithHTTP(server.URL, func(cfg *model.HTTPConfig) {
 		cfg.Keyword = "needle"
 	}), nil)
-	if err != nil || !result.Success {
-		t.Fatalf("keyword in first MiB: result=%+v err=%v", result, err)
+	if !result.Success {
+		t.Fatalf("keyword in first MiB: result=%+v", result)
 	}
 
-	result, err = registry.CheckWithProxy(t.Context(), monitorWithHTTP(server.URL+"/suffix", func(cfg *model.HTTPConfig) {
+	result = registry.CheckWithProxy(t.Context(), monitorWithHTTP(server.URL+"/suffix", func(cfg *model.HTTPConfig) {
 		cfg.Keyword = "needle"
 	}), nil)
-	if err != nil || result.Success || result.ErrorKind != model.ErrorKindKeywordMissing ||
+	if result.Success || result.ErrorKind != model.ErrorKindKeywordMissing ||
 		!strings.Contains(result.ErrorMessage, "first 1 MiB") {
-		t.Fatalf("keyword beyond limit: result=%+v err=%v", result, err)
+		t.Fatalf("keyword beyond limit: result=%+v", result)
 	}
 }

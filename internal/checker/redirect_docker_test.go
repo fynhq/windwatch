@@ -40,10 +40,7 @@ func TestDockerVersionRefreshAfterDaemonRejectsCachedVersion(t *testing.T) {
 		Interval: 60 * time.Second, Timeout: 10 * time.Second,
 		FailThreshold: 1, RecoverThreshold: 1,
 	}
-	result, err := checker.Check(t.Context(), Request{Monitor: monitor})
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
+	result := checker.Check(t.Context(), Request{Monitor: monitor})
 	if !result.Success {
 		t.Fatalf("result = %+v, want success after API version refresh", result)
 	}
@@ -75,9 +72,7 @@ func TestDockerVersionFailureIsCachedBriefly(t *testing.T) {
 		FailThreshold: 1, RecoverThreshold: 1,
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := checker.Check(t.Context(), Request{Monitor: monitor}); err != nil {
-			t.Fatalf("Check %d: %v", i, err)
-		}
+		checker.Check(t.Context(), Request{Monitor: monitor})
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("/version hits = %d, want 1 cached failure", hits.Load())
@@ -104,10 +99,7 @@ func TestHTTPCertificateCapturedBeforeRedirectToHTTP(t *testing.T) {
 		Interval: 60 * time.Second, Timeout: 10 * time.Second,
 		FailThreshold: 1, RecoverThreshold: 1,
 	}
-	result, err := checker.Check(t.Context(), Request{Monitor: monitor})
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
+	result := checker.Check(t.Context(), Request{Monitor: monitor})
 	if !result.Success || result.Certificate == nil || result.Certificate.Fingerprint == "" {
 		t.Fatalf("result = %+v, want success with certificate from first HTTPS hop", result)
 	}

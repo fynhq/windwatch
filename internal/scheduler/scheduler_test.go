@@ -73,7 +73,7 @@ func TestCheckNowRejectsInactiveMonitor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
-	s := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := s.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -113,7 +113,7 @@ func TestCheckNowUsesRunnerContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
-	s := New(st, checker.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := s.Start(ctx); err != nil {
@@ -251,7 +251,7 @@ func TestAuxiliaryWarnings(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
 	result := model.CheckResult{
 		Success:     true,
 		Certificate: &model.CertificateInfo{NotAfter: time.Now().Add(10 * 24 * time.Hour)},
@@ -363,7 +363,7 @@ func TestSchedulerManualCheckPersistsResults(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := New(st, checker.NewRegistry(), logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
 	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	s.nextDelay = func(d time.Duration) time.Duration { return d }
 	s.recheckDelay = 0

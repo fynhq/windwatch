@@ -16,24 +16,19 @@ const (
 	pushIPLimit          = 300
 )
 
-type pushIPWindow struct {
-	start time.Time
-	count int
-}
-
 type pushLimiter struct {
-	mu       sync.Mutex
-	maxKeys  int
-	last     map[string]time.Time
-	ipWindow map[string]*pushIPWindow
-	lastSeen time.Time
+	mu        sync.Mutex
+	maxKeys   int
+	last      map[string]time.Time
+	lastPrune time.Time
+	ip        *windowLimiter
 }
 
 func newPushLimiter() *pushLimiter {
 	return &pushLimiter{
-		maxKeys:  maxLimiterKeys,
-		last:     make(map[string]time.Time),
-		ipWindow: make(map[string]*pushIPWindow),
+		maxKeys: maxLimiterKeys,
+		last:    make(map[string]time.Time),
+		ip:      newWindowLimiter(pushIPLimit, pushIPWindowDuration),
 	}
 }
 
@@ -55,40 +50,15 @@ func (l *pushLimiter) allow(key string, now time.Time) bool {
 
 func (l *pushLimiter) allowIP(key string, now time.Time) bool {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.pruneLocked(now)
-	entry := l.ipWindow[key]
-	if entry == nil || now.Sub(entry.start) >= pushIPWindowDuration {
-		if entry == nil && len(l.ipWindow) >= l.maxKeys {
-			l.pruneAllLocked(now)
-			if len(l.ipWindow) >= l.maxKeys {
-				return false
-			}
-		}
-		l.ipWindow[key] = &pushIPWindow{start: now, count: 1}
-		return true
+	if l.lastPrune.IsZero() || now.Sub(l.lastPrune) >= pushIPWindowDuration {
+		l.lastPrune = now
+		l.pruneAllLocked(now)
 	}
-	if entry.count >= pushIPLimit {
-		return false
-	}
-	entry.count++
-	return true
-}
-
-func (l *pushLimiter) pruneLocked(now time.Time) {
-	if !l.lastSeen.IsZero() && now.Sub(l.lastSeen) < pushIPWindowDuration {
-		return
-	}
-	l.pruneAllLocked(now)
+	l.mu.Unlock()
+	return l.ip.allow(key, now)
 }
 
 func (l *pushLimiter) pruneAllLocked(now time.Time) {
-	l.lastSeen = now
-	for key, entry := range l.ipWindow {
-		if now.Sub(entry.start) >= pushIPWindowDuration {
-			delete(l.ipWindow, key)
-		}
-	}
 	for key, last := range l.last {
 		if now.Sub(last) >= pushIPWindowDuration {
 			delete(l.last, key)

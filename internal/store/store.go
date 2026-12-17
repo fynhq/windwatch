@@ -18,6 +18,7 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 )
 
 //go:embed migrations/*.sql
@@ -32,6 +33,11 @@ var (
 type Store struct {
 	db     *sql.DB
 	readDB *sql.DB
+	cipher *secret.Cipher
+}
+
+func (s *Store) SetCipher(cipher *secret.Cipher) {
+	s.cipher = cipher
 }
 
 var (
