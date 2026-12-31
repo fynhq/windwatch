@@ -45,11 +45,21 @@ func (s *Store) DueNotificationOutbox(ctx context.Context, now time.Time, limit 
 		limit = 20
 	}
 	rows, err := s.reader().QueryContext(ctx, `
-		SELECT id, dedupe_key, monitor_id, payload_json, created_at_ms,
-		       attempts, next_attempt_at_ms
-		FROM notification_outbox
-		WHERE next_attempt_at_ms IS NULL OR next_attempt_at_ms <= ?
-		ORDER BY created_at_ms ASC, id ASC
+		SELECT o.id, o.dedupe_key, o.monitor_id, o.payload_json, o.created_at_ms,
+		       o.attempts, o.next_attempt_at_ms
+		FROM notification_outbox AS o
+		WHERE (o.next_attempt_at_ms IS NULL OR o.next_attempt_at_ms <= ?)
+		  AND (
+			o.monitor_id = 0 OR NOT EXISTS (
+				SELECT 1 FROM notification_outbox AS earlier
+				WHERE earlier.monitor_id = o.monitor_id
+				  AND (
+					earlier.created_at_ms < o.created_at_ms OR
+					(earlier.created_at_ms = o.created_at_ms AND earlier.id < o.id)
+				  )
+			)
+		  )
+		ORDER BY o.created_at_ms ASC, o.id ASC
 		LIMIT ?
 	`, now.UTC().UnixMilli(), limit)
 	if err != nil {

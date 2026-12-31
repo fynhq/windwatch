@@ -28,10 +28,13 @@ func (f *fakeNotificationSink) Wake() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entries, err := f.store.DueNotificationOutbox(context.Background(), time.Now().UTC().Add(24*time.Hour), 500)
-	if err != nil || len(entries) <= len(f.notifications) {
+	if err != nil {
 		return
 	}
-	for _, entry := range entries[len(f.notifications):] {
+	for _, entry := range entries {
+		if err := f.store.CompleteNotificationOutbox(context.Background(), entry.ID); err != nil {
+			continue
+		}
 		var notification model.Notification
 		if err := json.Unmarshal([]byte(entry.Payload), &notification); err != nil {
 			continue

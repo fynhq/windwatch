@@ -153,6 +153,67 @@ func TestOutboxDeduplicatesSameKey(t *testing.T) {
 	}
 }
 
+func TestOutboxDoesNotExpandLaterStateBeforeEarlierMonitorIntent(t *testing.T) {
+	service, st := testNotifyService(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	channel := createTestChannel(t, service, st, "Ordered hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	monitorID := createTestMonitor(t, st, channel.ID)
+	now := time.Now().UTC()
+	down := model.Notification{
+		Key: "down:outbox-order", Kind: model.EventDown, MonitorID: monitorID,
+		MonitorName: "Ordered", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
+		Status: model.StatusDown, Message: "boom", OccurredAt: now,
+	}
+	up := model.Notification{
+		Key: "up:outbox-order", Kind: model.EventUp, MonitorID: monitorID,
+		MonitorName: "Ordered", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
+		Status: model.StatusUp, OccurredAt: now.Add(time.Second), Downtime: time.Second, DowntimeStart: now, DowntimeCycles: 1,
+	}
+	if err := st.EnqueueNotificationOutbox(t.Context(), down, down.OccurredAt); err != nil {
+		t.Fatalf("enqueue down: %v", err)
+	}
+	if err := st.EnqueueNotificationOutbox(t.Context(), up, up.OccurredAt); err != nil {
+		t.Fatalf("enqueue up: %v", err)
+	}
+	entries, err := st.DueNotificationOutbox(t.Context(), now.Add(2*time.Second), 10)
+	if err != nil || len(entries) != 1 || entries[0].DedupeKey != down.Key {
+		t.Fatalf("initial due outbox = %+v err=%v", entries, err)
+	}
+	if err := st.RescheduleNotificationOutbox(t.Context(), entries[0].ID, "simulated expansion failure", 1, now.Add(time.Minute)); err != nil {
+		t.Fatalf("reschedule down: %v", err)
+	}
+
+	service.processOutbox(t.Context())
+	logs, err := st.RecentNotifications(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("RecentNotifications: %v", err)
+	}
+	if len(logs) != 0 {
+		t.Fatalf("later UP expanded while earlier DOWN was waiting: %+v", logs)
+	}
+
+	if err := st.RescheduleNotificationOutbox(t.Context(), entries[0].ID, "", 1, now); err != nil {
+		t.Fatalf("release down: %v", err)
+	}
+	service.processOutbox(t.Context())
+	logs, err = st.RecentNotifications(t.Context(), 10)
+	if err != nil || len(logs) != 1 || logs[0].DedupeKey != down.Key {
+		t.Fatalf("after releasing down: logs=%+v err=%v", logs, err)
+	}
+
+	service.processOutbox(t.Context())
+	logs, err = st.RecentNotifications(t.Context(), 10)
+	if err != nil || len(logs) != 2 {
+		t.Fatalf("after expanding up: logs=%+v err=%v", logs, err)
+	}
+	if logs[0].DedupeKey != up.Key || logs[1].DedupeKey != down.Key || logs[1].ID >= logs[0].ID {
+		t.Fatalf("notification order = [%s:%d, %s:%d], want down before up", logs[1].DedupeKey, logs[1].ID, logs[0].DedupeKey, logs[0].ID)
+	}
+}
+
 func TestStartupRecoveryRespectsPendingBackoff(t *testing.T) {
 	service, st := testNotifyService(t)
 	var hits atomic.Int32
