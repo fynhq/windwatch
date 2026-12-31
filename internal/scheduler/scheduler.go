@@ -69,6 +69,7 @@ type Scheduler struct {
 	now          func() time.Time
 	initialDelay func(time.Duration) time.Duration
 	nextDelay    func(time.Duration) time.Duration
+	loadProxy    func(context.Context, int64) (*outboundproxy.Config, error)
 
 	recheckDelay   time.Duration
 	recheckTimeout time.Duration
@@ -94,7 +95,7 @@ func NewWithDependencies(st *store.Store, registry *checker.Registry, cipher *se
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Scheduler{
+	s := &Scheduler{
 		store:    st,
 		registry: registry,
 		cipher:   cipher,
@@ -124,6 +125,8 @@ func NewWithDependencies(st *store.Store, registry *checker.Registry, cipher *se
 		generations:    make(map[int64]uint64),
 		workersDone:    make(chan struct{}),
 	}
+	s.loadProxy = s.resolveProxy
+	return s
 }
 
 func (s *Scheduler) Start(ctx context.Context) error {
@@ -406,8 +409,11 @@ func (s *Scheduler) executeReserved(ctx context.Context, monitorID int64, genera
 
 	var egress *outboundproxy.Config
 	if monitor.ProxyID != nil && (monitor.Type == model.MonitorTypeHTTP || monitor.Type == model.MonitorTypeTCP) {
-		egress, err = s.resolveProxy(ctx, *monitor.ProxyID)
+		egress, err = s.loadProxy(ctx, *monitor.ProxyID)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			s.sendOutcome(outcome{
 				monitorID: monitorID,
 				result: model.CheckResult{

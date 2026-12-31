@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,9 +16,74 @@ import (
 	"github.com/fynhq/windwatch/internal/i18n"
 	"github.com/fynhq/windwatch/internal/model"
 	"github.com/fynhq/windwatch/internal/notify"
+	outboundproxy "github.com/fynhq/windwatch/internal/proxy"
 	"github.com/fynhq/windwatch/internal/secret"
 	"github.com/fynhq/windwatch/internal/store"
 )
+
+func TestProxyLookupCancellationIsNotRecorded(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "proxy-cancel.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	now := time.Now().UTC()
+	proxyID, err := st.CreateProxy(t.Context(), model.Proxy{
+		Name: "Cancel proxy", Type: model.ProxyHTTP, Address: "127.0.0.1:7890",
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateProxy: %v", err)
+	}
+	monitorID, err := st.CreateMonitor(t.Context(), model.Monitor{
+		Name: "Proxied", Type: model.MonitorTypeHTTP,
+		HTTP:     &model.HTTPConfig{URL: "https://example.com", Method: "GET", ExpectedStatus: "200-299"},
+		Interval: time.Minute, Timeout: 10 * time.Second,
+		FailThreshold: 1, RecoverThreshold: 1, Enabled: true, ProxyID: &proxyID,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
+	started := make(chan struct{})
+	s.loadProxy = func(ctx context.Context, _ int64) (*outboundproxy.Config, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.executeReserved(ctx, monitorID, 0)
+		close(done)
+	}()
+	<-started
+	cancel()
+	<-done
+
+	select {
+	case job := <-s.results:
+		t.Fatalf("cancelled proxy lookup queued outcome: %+v", job)
+	default:
+	}
+
+	s.loadProxy = func(context.Context, int64) (*outboundproxy.Config, error) {
+		return nil, errors.New("proxy configuration is invalid")
+	}
+	s.executeReserved(context.Background(), monitorID, 0)
+	select {
+	case job := <-s.results:
+		if job.result.Success || job.result.ErrorKind != model.ErrorKindProxy {
+			t.Fatalf("real proxy lookup error outcome = %+v", job.result)
+		}
+	default:
+		t.Fatal("real proxy lookup error was not queued")
+	}
+}
 
 func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 	received := make(chan string, 4)
