@@ -96,6 +96,37 @@ func TestProxyChangesInvalidateMonitorResults(t *testing.T) {
 	}
 }
 
+func TestPushHeartbeatNeverMovesBackward(t *testing.T) {
+	st := newStoreTest(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	id, err := st.CreateMonitorWithPushToken(t.Context(), model.Monitor{
+		Name: "Push monotonic", Type: model.MonitorTypePush,
+		Interval: time.Minute, Timeout: 5 * time.Second,
+		FailThreshold: 1, RecoverThreshold: 1, Enabled: true,
+	}, now, "hash", "enc")
+	if err != nil {
+		t.Fatalf("CreateMonitorWithPushToken: %v", err)
+	}
+	newer := now.Add(2 * time.Minute)
+	older := now.Add(time.Minute)
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", newer); err != nil {
+		t.Fatalf("newer heartbeat: %v", err)
+	}
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", older); err != nil {
+		t.Fatalf("older heartbeat: %v", err)
+	}
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", newer); err != nil {
+		t.Fatalf("equal heartbeat: %v", err)
+	}
+	token, err := st.PushTokenByMonitorID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("PushTokenByMonitorID: %v", err)
+	}
+	if !token.LastHeartbeat.Equal(newer) {
+		t.Fatalf("stored heartbeat = %s, want %s", token.LastHeartbeat, newer)
+	}
+}
+
 func TestPushHeartbeatRequiresCurrentTokenAndEnabledMonitor(t *testing.T) {
 	st := newStoreTest(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

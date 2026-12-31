@@ -87,7 +87,7 @@ func (s *Store) ReplacePushToken(ctx context.Context, monitorID int64, tokenHash
 func (s *Store) RecordHeartbeatByTokenHash(ctx context.Context, tokenHash string, now time.Time) error {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE push_tokens
-		SET last_heartbeat_ms = ?
+		SET last_heartbeat_ms = MAX(COALESCE(last_heartbeat_ms, 0), ?)
 		WHERE token_hash = ?
 		  AND EXISTS (
 			SELECT 1 FROM monitors
