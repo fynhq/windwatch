@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [dev, main]
+    # main has no push CI: required checks are commit-scoped and satisfied by the dev run.
+    branches: [dev]
   pull_request:
     branches: [main]
 
