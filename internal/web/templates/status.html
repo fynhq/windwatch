@@ -25,7 +25,7 @@
       <span><i class="status-dot status-paused" aria-hidden="true"></i>{{.I18n.T "status.paused"}} <strong>{{.PausedCount}}</strong></span>
     </div>
     <p class="public-updated">
-      <span data-refresh-label data-refresh-template="{{.I18n.T "common.secondsAgo"}}" data-just-now="{{.I18n.T "common.justNow"}}" title="{{.Updated}}">{{.I18n.T "common.updatedNow"}}</span>
+      <span data-refresh-label data-refresh-template="{{.I18n.T "common.secondsAgo"}}" data-just-now="{{.I18n.T "common.justNow"}}" data-refresh-failed="{{.I18n.T "common.refreshFailed"}}" title="{{.Updated}}">{{.I18n.T "common.updatedNow"}}</span>
       <span aria-hidden="true">·</span>
       <span>{{.I18n.Tf "common.autoRefreshEvery" 30}}</span>
     </p>

@@ -41,6 +41,7 @@
   --radius: 12px;
   --radius-sm: 7px;
   --touch-target: 44px;
+  --topbar-height: 62px;
   --motion-fast: 120ms;
   --motion-base: 160ms;
   --motion-attention: 900ms;
@@ -173,6 +174,11 @@ button {
   flex: 0 0 auto;
 }
 
+[data-refresh-label].is-stale {
+  color: var(--warning);
+  font-weight: 500;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -297,19 +303,6 @@ button {
   max-width: 1100px;
   padding-top: 48px;
   padding-bottom: 48px;
-}
-
-.public-body .auth-main {
-  justify-content: flex-start;
-  max-width: 980px;
-  padding-top: 36px;
-  padding-bottom: 56px;
-}
-
-.public-body .auth-header {
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
 }
 
 .auth-footer {
@@ -571,6 +564,11 @@ fieldset:disabled {
 .button-danger-outline:hover {
   border-color: var(--danger);
   color: var(--danger);
+}
+
+.button[data-pending-disabled]:not(.is-pending) {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .button.is-pending {
@@ -1123,7 +1121,7 @@ tbody tr:last-child td {
   gap: 32px;
   width: 100%;
   max-width: 1120px;
-  height: 62px;
+  height: var(--topbar-height);
   margin: 0 auto;
   padding: 0 28px;
 }
@@ -1433,7 +1431,7 @@ tbody tr:last-child td {
 
 @media (max-width: 760px) {
   body.app-body {
-    padding-top: 84px;
+    padding-top: 104px;
   }
 
   .topbar {
@@ -1480,7 +1478,7 @@ tbody tr:last-child td {
     order: 3;
     flex-basis: 100%;
     gap: 24px;
-    height: 40px;
+    height: var(--touch-target);
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -1502,12 +1500,17 @@ tbody tr:last-child td {
   }
 
   .topbar .lang-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
     padding: 8px 4px;
   }
 
   .topbar .icon-button {
-    width: 32px;
-    height: 32px;
+    width: var(--touch-target);
+    height: var(--touch-target);
   }
 
   .main-content {
@@ -1517,6 +1520,12 @@ tbody tr:last-child td {
   .field input,
   .field select {
     min-height: var(--touch-target);
+    font-size: 16px;
+  }
+
+  .dialog-close {
+    width: var(--touch-target);
+    height: var(--touch-target);
   }
 
   h1 {
@@ -1549,7 +1558,7 @@ tbody tr:last-child td {
   }
 
   .topbar .icon-button {
-    min-height: 32px;
+    min-height: var(--touch-target);
   }
 }
 

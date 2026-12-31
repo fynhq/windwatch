@@ -769,7 +769,7 @@
 
 .detail-aside {
   position: sticky;
-  top: 18px;
+  top: calc(var(--topbar-height) + 18px);
 }
 
 .detail-panel {
@@ -1031,23 +1031,6 @@
     overflow-wrap: anywhere;
   }
 
-  .filter-result {
-    margin-left: 0;
-  }
-
-  .filter-chip {
-    min-height: 36px;
-  }
-
-  .search-field input {
-    min-height: 44px;
-  }
-
-  .search-field {
-    flex-basis: 100%;
-    max-width: none;
-  }
-
 }
 
 @media (max-width: 640px) {
@@ -1173,9 +1156,14 @@
 }
 
 .search-field .icon {
+  position: absolute;
+  top: 50%;
   left: 10px;
   width: 13px;
   height: 13px;
+  color: var(--faint);
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
 .search-field input {
@@ -1589,7 +1577,10 @@
   }
 
   .filter-chip {
+    justify-content: center;
     gap: 5px;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
     padding-top: 10px;
     padding-bottom: 13px;
     font-size: 12px;
@@ -1614,7 +1605,8 @@
   }
 
   .search-field input {
-    min-height: 36px;
+    min-height: var(--touch-target);
+    font-size: 16px;
   }
 }
 .detail-title-line {
@@ -2082,6 +2074,11 @@
   text-decoration-color: var(--danger-solid);
 }
 
+.text-button[data-pending-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .log-list {
   border-top: 1px solid var(--border);
 }
@@ -2226,6 +2223,7 @@
 }
 
 .public-body .auth-main {
+  justify-content: flex-start;
   max-width: 1120px;
   padding: 36px 28px 56px;
 }
@@ -2558,8 +2556,19 @@
 }
 
 @media (max-width: 760px) {
+  .role-select {
+    min-height: var(--touch-target);
+    font-size: 16px;
+  }
+
+  .history-tab {
+    min-height: var(--touch-target);
+  }
+
   .text-button {
-    min-height: 32px;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    justify-content: center;
   }
 
   .entity-actions,

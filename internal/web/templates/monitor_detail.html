@@ -237,7 +237,7 @@
 {{$heat := .Monitor.YearHeatmap}}
 <div class="heatmap">
   <div class="heatmap-scroll">
-    <table class="heatmap-table" aria-label="{{$heat.AriaLabel}}">
+    <table class="heatmap-table" aria-label="{{$heat.AriaLabel}}" tabindex="0">
       <thead>
         <tr>
           <th class="heatmap-corner" aria-hidden="true"></th>
@@ -248,7 +248,7 @@
         {{range $heat.Rows}}
         <tr>
           <th class="heatmap-weekday" scope="row">{{.Label}}</th>
-          {{range .Cells}}<td class="{{.Class}}"{{if .Title}} title="{{.Title}}"{{end}}></td>{{end}}
+          {{range .Cells}}<td class="{{.Class}}"{{if .Title}} title="{{.Title}}" aria-label="{{.Title}}"{{end}}></td>{{end}}
         </tr>
         {{end}}
       </tbody>
@@ -274,7 +274,7 @@
   <div class="chart-legend" aria-hidden="true">
     <span><i class="legend-dot bar-up"></i>{{.BarLabel}}</span>
   </div>
-  <svg class="long-range-chart" viewBox="0 0 720 160" role="img" aria-label="{{.AriaLabel}}">
+  <svg class="long-range-chart" viewBox="0 0 720 160" role="img" aria-label="{{.AriaLabel}}" tabindex="0">
     {{range .Bars}}<rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="{{.Width}}" height="{{.Height}}" rx="2"><title>{{.Title}}</title></rect>{{end}}
   </svg>
   <div class="bar-range" aria-hidden="true">
@@ -291,7 +291,7 @@
     <span><i class="legend-dot legend-line"></i>{{.Label}}</span>
     <span class="latency-stats">{{.StatsLabel}}</span>
   </div>
-  <svg class="latency-chart" viewBox="0 0 720 160" role="img" aria-label="{{.AriaLabel}} · {{.StatsLabel}}">
+  <svg class="latency-chart" viewBox="0 0 720 160" role="img" aria-label="{{.AriaLabel}} · {{.StatsLabel}}" tabindex="0">
     <defs>
       <linearGradient id="{{.GradientID}}" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" class="latency-grad-top"></stop>

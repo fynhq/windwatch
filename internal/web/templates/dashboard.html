@@ -21,7 +21,8 @@
     <span class="sep" aria-hidden="true">·</span><span>{{.I18n.Tf "dashboard.monitorCount" .Total}}</span>
     <span class="sep" aria-hidden="true">·</span>
     <span title="{{.I18n.Tf "common.autoRefreshEvery" 30}}" data-refresh-label
-      data-refresh-template="{{.I18n.T "common.secondsAgo"}}" data-just-now="{{.I18n.T "common.justNow"}}">{{.I18n.T "common.updatedNow"}}</span>
+      data-refresh-template="{{.I18n.T "common.secondsAgo"}}" data-just-now="{{.I18n.T "common.justNow"}}"
+      data-refresh-failed="{{.I18n.T "common.refreshFailed"}}">{{.I18n.T "common.updatedNow"}}</span>
   </p>
 
   <div class="toolbar" data-dashboard-toolbar>

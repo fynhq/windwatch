@@ -88,9 +88,9 @@
       {{if .ProxyTestDetail}}<p class="hint">{{.ProxyTestDetail}}</p>{{end}}
     </div>
     <div class="dialog-actions">
-      <button class="button button-secondary" type="submit" formaction="{{.ProxyTestAction}}" formnovalidate>{{.I18n.T "proxy.test"}}</button>
-      <button class="button button-secondary" type="button" data-dialog-close>{{.I18n.T "common.cancel"}}</button>
       <button class="button button-primary" type="submit">{{if .ProxyFormEdit}}{{.I18n.T "proxy.saveChanges"}}{{else}}{{.I18n.T "proxy.save"}}{{end}}</button>
+      <button class="button button-secondary" type="button" data-dialog-close>{{.I18n.T "common.cancel"}}</button>
+      <button class="button button-secondary" type="submit" formaction="{{.ProxyTestAction}}" formnovalidate>{{.I18n.T "proxy.test"}}</button>
     </div>
   </form>
 </dialog>

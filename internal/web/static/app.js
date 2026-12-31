@@ -357,6 +357,7 @@
     var search = toolbar.querySelector(config.searchSelector);
     var result = toolbar.querySelector(config.resultSelector);
     var empty = document.querySelector(config.emptySelector);
+    var resultsRegion = config.resultsSelector ? document.querySelector(config.resultsSelector) : null;
     var clear = empty ? empty.querySelector("[data-clear-filters]") : null;
     if (items.length === 0) {
       if (config.hideWhenEmpty) {
@@ -391,6 +392,9 @@
       }
       if (empty) {
         empty.hidden = visible !== 0;
+      }
+      if (resultsRegion) {
+        resultsRegion.hidden = visible === 0;
       }
     }
 
@@ -436,6 +440,7 @@
       buttonAttribute: "data-monitor-filter",
       searchSelector: "[data-monitor-search]",
       resultSelector: "[data-monitor-result]",
+      resultsSelector: ".monitor-list-head",
       emptySelector: "[data-monitor-empty]",
       storageKey: "windwatch.dashboard",
       hideWhenEmpty: true,
@@ -453,6 +458,7 @@
       buttonAttribute: "data-event-filter",
       searchSelector: "[data-event-search]",
       resultSelector: "[data-events-result]",
+      resultsSelector: "[data-events-results]",
       emptySelector: "[data-events-empty]",
       storageKey: "windwatch.events",
       matches: function (state, row) {
@@ -479,23 +485,48 @@
     var label = null;
     var template = "";
     var justNow = "";
+    var failedText = "";
+    var failed = false;
     var startedAt = Date.now();
     var lastAttempt = startedAt;
     var refreshing = false;
     var reloaded = false;
+    var announcer = document.createElement("span");
+    announcer.className = "visually-hidden";
+    announcer.setAttribute("role", "status");
+    announcer.setAttribute("aria-live", "polite");
+    document.body.appendChild(announcer);
 
     function refreshLabelRefs() {
       label = document.querySelector("[data-refresh-label]");
       template = label ? label.getAttribute("data-refresh-template") || "" : "";
       justNow = label ? label.getAttribute("data-just-now") || "" : "";
+      failedText = label ? label.getAttribute("data-refresh-failed") || "" : "";
     }
 
     function updateLabel() {
-      if (!label || !template) {
+      if (failed || !label || !template) {
         return;
       }
       var elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
       label.textContent = elapsed < 5 && justNow ? justNow : template.replace("%d", elapsed);
+    }
+
+    function markRefreshFailed() {
+      if (failed || reloaded) {
+        return;
+      }
+      failed = true;
+      if (label && failedText) {
+        label.textContent = failedText;
+        label.classList.add("is-stale");
+      }
+      announcer.textContent = failedText;
+    }
+
+    function clearRefreshFailed() {
+      failed = false;
+      announcer.textContent = "";
     }
 
     function liveRegion() {
@@ -605,6 +636,7 @@
       var previousStatuses = collectMonitorStatuses(current, target);
       current.innerHTML = next.innerHTML;
       refreshLabelRefs();
+      clearRefreshFailed();
       if (target === "dashboard") {
         initMonitorFilters();
       }
@@ -644,10 +676,12 @@
         return response.text();
       }).then(function (html) {
         if (html === null) {
+          markRefreshFailed();
           return;
         }
         replaceFragment(html);
       }).catch(function () {
+        markRefreshFailed();
       }).then(function () {
         refreshing = false;
       });
@@ -765,23 +799,38 @@
     });
   }
 
-  function resetPendingForm(form, submitter) {
-    if (form) {
-      form.classList.remove("is-pending");
-      form.removeAttribute("aria-busy");
+  function formSubmitButtons(form) {
+    var candidates = document.querySelectorAll('button:not([type]), button[type="submit"], input[type="submit"]');
+    var buttons = [];
+    for (var i = 0; i < candidates.length; i++) {
+      if (candidates[i].form === form) {
+        buttons.push(candidates[i]);
+      }
     }
-    if (submitter) {
-      submitter.classList.remove("is-pending");
-      submitter.disabled = false;
-      submitter.removeAttribute("data-pending-disabled");
+    return buttons;
+  }
+
+  function clearPendingForm(form) {
+    if (!form) {
+      return;
+    }
+    form.classList.remove("is-pending");
+    form.removeAttribute("aria-busy");
+    form.removeAttribute("data-submitting");
+    var buttons = formSubmitButtons(form);
+    for (var i = 0; i < buttons.length; i++) {
+      if (buttons[i].hasAttribute("data-pending-disabled")) {
+        buttons[i].classList.remove("is-pending");
+        buttons[i].disabled = false;
+        buttons[i].removeAttribute("data-pending-disabled");
+      }
     }
   }
 
   function resetAllPendingForms() {
-    var forms = document.querySelectorAll("form[aria-busy='true']");
+    var forms = document.querySelectorAll("form[data-submitting], form[aria-busy='true']");
     for (var i = 0; i < forms.length; i++) {
-      forms[i].classList.remove("is-pending");
-      forms[i].removeAttribute("aria-busy");
+      clearPendingForm(forms[i]);
     }
     var buttons = document.querySelectorAll("[data-pending-disabled]");
     for (var j = 0; j < buttons.length; j++) {
@@ -806,23 +855,32 @@
       if ((form.getAttribute("action") || "") === "/logout") {
         return;
       }
-      var submitter = event.submitter;
-      if (!submitter || !submitter.classList || !submitter.classList.contains("button")) {
+      if (form.hasAttribute("data-submitting")) {
+        event.preventDefault();
         return;
       }
-      submitter.disabled = true;
-      submitter.setAttribute("data-pending-disabled", "");
+      form.setAttribute("data-submitting", "");
       form.setAttribute("aria-busy", "true");
+      var submitter = event.submitter;
+      if (submitter && submitter.classList) {
+        submitter.classList.add("is-pending");
+      }
+      var buttons = formSubmitButtons(form);
+      for (var i = 0; i < buttons.length; i++) {
+        if (!buttons[i].disabled) {
+          buttons[i].disabled = true;
+          buttons[i].setAttribute("data-pending-disabled", "");
+        }
+      }
       window.setTimeout(function () {
         if (event.defaultPrevented) {
-          resetPendingForm(form, submitter);
+          clearPendingForm(form);
           return;
         }
         if (!document.body.contains(form)) {
           return;
         }
         form.classList.add("is-pending");
-        submitter.classList.add("is-pending");
       }, 120);
     });
     window.addEventListener("pageshow", resetAllPendingForms);
@@ -927,13 +985,23 @@
   function initChartTooltips() {
     var SVG_NS = "http://www.w3.org/2000/svg";
     var scope = ".long-range-chart, .latency-chart, .bars, .heatmap-table";
+    var interactiveScope = ".long-range-chart, .latency-chart, .heatmap-table";
     var tip = document.createElement("div");
     tip.className = "chart-tooltip";
     tip.setAttribute("role", "tooltip");
     tip.hidden = true;
     document.body.appendChild(tip);
+    var detail = document.createElement("div");
+    detail.className = "visually-hidden";
+    detail.setAttribute("role", "status");
+    detail.setAttribute("aria-live", "polite");
+    document.body.appendChild(detail);
     var active = null;
     var saved = null;
+    var activeText = "";
+    var pinned = false;
+    var keyboardRoot = null;
+    var keyboardIndex = -1;
 
     function source(el) {
       if (!el || el.nodeType !== 1 || !el.closest(scope)) {
@@ -975,6 +1043,10 @@
     function hide() {
       restore();
       tip.hidden = true;
+      pinned = false;
+      keyboardRoot = null;
+      keyboardIndex = -1;
+      detail.textContent = "";
     }
 
     function place(x, y) {
@@ -1000,14 +1072,15 @@
     }
 
     function show(node, x, y) {
-      var text = textOf(node);
+      var text = node === active ? activeText : textOf(node);
       if (!text) {
         hide();
-        return;
+        return false;
       }
       if (active !== node) {
         restore();
         active = node;
+        activeText = text;
         if (node.namespaceURI === SVG_NS) {
           saved = node.querySelector(":scope > title");
           if (saved) {
@@ -1021,6 +1094,55 @@
         tip.hidden = false;
       }
       place(x, y);
+      return true;
+    }
+
+    function announce(node) {
+      var text = node === active ? activeText : textOf(node);
+      if (text) {
+        detail.textContent = text;
+      }
+    }
+
+    function chartItems(root) {
+      var nodes;
+      if (root.matches(".latency-chart")) {
+        nodes = root.querySelectorAll("g.latency-hover");
+      } else if (root.matches(".long-range-chart")) {
+        nodes = root.querySelectorAll("rect");
+      } else {
+        nodes = root.querySelectorAll("td");
+      }
+      var items = [];
+      for (var i = 0; i < nodes.length; i++) {
+        if (textOf(nodes[i])) {
+          items.push(nodes[i]);
+        }
+      }
+      return items;
+    }
+
+    function showChartItem(root, index) {
+      var items = chartItems(root);
+      if (!items.length) {
+        return;
+      }
+      if (index < 0) {
+        index = 0;
+      }
+      if (index >= items.length) {
+        index = items.length - 1;
+      }
+      keyboardRoot = root;
+      keyboardIndex = index;
+      pinned = false;
+      var node = items[index];
+      var rect = node.getBoundingClientRect();
+      show(node, rect.left + rect.width / 2, rect.bottom);
+      announce(node);
+      if (node.scrollIntoView) {
+        node.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
     }
 
     document.addEventListener("pointerover", function (event) {
@@ -1030,14 +1152,16 @@
       }
       var node = source(event.target);
       if (!node) {
-        hide();
+        if (!pinned) {
+          hide();
+        }
         return;
       }
       show(node, event.clientX, event.clientY);
     });
 
     document.addEventListener("pointermove", function (event) {
-      if (event.pointerType === "touch" || !active) {
+      if (event.pointerType === "touch" || !active || pinned) {
         return;
       }
       var node = source(event.target);
@@ -1053,12 +1177,95 @@
     }, { passive: true });
 
     document.addEventListener("pointerout", function (event) {
-      if (!event.relatedTarget) {
+      if (!event.relatedTarget && !pinned && !keyboardRoot) {
+        hide();
+      }
+    });
+
+    document.addEventListener("pointerdown", function (event) {
+      if (pinned && !source(event.target)) {
+        hide();
+      }
+    }, true);
+
+    document.addEventListener("click", function (event) {
+      var node = source(event.target);
+      if (!node || !node.closest(interactiveScope)) {
+        if (pinned) {
+          hide();
+        }
+        return;
+      }
+      var text = node === active ? activeText : textOf(node);
+      if (!text) {
+        return;
+      }
+      event.preventDefault();
+      if (pinned && active === node) {
+        hide();
+        return;
+      }
+      var rect = node.getBoundingClientRect();
+      var x = event.clientX || rect.left + rect.width / 2;
+      var y = event.clientY || rect.bottom;
+      pinned = true;
+      keyboardRoot = null;
+      keyboardIndex = -1;
+      show(node, x, y);
+      announce(node);
+    });
+
+    document.addEventListener("keydown", function (event) {
+      var root = event.target && event.target.closest ? event.target.closest(interactiveScope) : null;
+      if (!root) {
+        if (event.key === "Escape" && active) {
+          hide();
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        hide();
+        return;
+      }
+      var key = event.key;
+      if (key !== "ArrowRight" && key !== "ArrowDown" && key !== "ArrowLeft" &&
+          key !== "ArrowUp" && key !== "Home" && key !== "End" && key !== "Enter" && key !== " ") {
+        return;
+      }
+      restore();
+      var items = chartItems(root);
+      if (!items.length) {
+        return;
+      }
+      var current = keyboardRoot === root ? keyboardIndex : -1;
+      var next = current;
+      if (key === "ArrowRight" || key === "ArrowDown") {
+        next = current < 0 ? 0 : Math.min(current + 1, items.length - 1);
+      } else if (key === "ArrowLeft" || key === "ArrowUp") {
+        next = current < 0 ? items.length - 1 : Math.max(current - 1, 0);
+      } else if (key === "Home") {
+        next = 0;
+      } else if (key === "End") {
+        next = items.length - 1;
+      } else if (current < 0) {
+        next = 0;
+      }
+      event.preventDefault();
+      showChartItem(root, next);
+    });
+
+    document.addEventListener("focusout", function (event) {
+      if (!keyboardRoot) {
+        return;
+      }
+      var related = event.relatedTarget;
+      if (!related || !keyboardRoot.contains(related)) {
         hide();
       }
     });
 
     window.addEventListener("scroll", hide, { passive: true, capture: true });
+    window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
   }
 

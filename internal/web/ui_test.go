@@ -13,6 +13,32 @@ import (
 	"github.com/fynhq/windwatch/internal/secret"
 )
 
+func TestProxyDialogSaveIsDefaultSubmitButton(t *testing.T) {
+	_, _, testServer := newWebTestServer(t)
+	client, _ := setupAdminSession(t, testServer)
+	response, err := client.Get(testServer.URL + "/settings/proxies")
+	if err != nil {
+		t.Fatalf("GET /settings/proxies: %v", err)
+	}
+	body := readResponseBody(t, response)
+	actionStart := strings.Index(body, `<div class="dialog-actions">`)
+	if actionStart < 0 {
+		t.Fatal("proxy dialog actions missing")
+	}
+	actions := body[actionStart:]
+	end := strings.Index(actions, "</div>")
+	if end < 0 {
+		t.Fatal("proxy dialog actions are not closed")
+	}
+	actions = actions[:end]
+	saveIndex := strings.Index(actions, `class="button button-primary" type="submit"`)
+	testIndex := strings.Index(actions, `formaction="`)
+	cancelIndex := strings.Index(actions, `data-dialog-close`)
+	if saveIndex < 0 || testIndex < 0 || cancelIndex < 0 || saveIndex > testIndex || saveIndex > cancelIndex {
+		t.Fatalf("proxy dialog default submit order is wrong: %s", actions)
+	}
+}
+
 func TestSettingsPagesUseTopNavigation(t *testing.T) {
 	_, _, testServer := newWebTestServer(t)
 	client, _ := setupAdminSession(t, testServer)
@@ -327,6 +353,7 @@ func TestEventTableUsesDetailDialog(t *testing.T) {
 	body := readResponseBody(t, response)
 	for _, want := range []string{
 		`class="responsive-table events-table"`,
+		`class="panel" data-events-results`,
 		`data-event-detail`,
 		`data-event-message=`,
 		`class="event-message-preview"`,

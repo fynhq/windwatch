@@ -366,7 +366,7 @@ func TestDashboardRecentChecksAndHistoryTabs(t *testing.T) {
 	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Last 30 checks") {
 		t.Fatalf("dashboard recent checks label missing: status=%d body=%s", response.StatusCode, body)
 	}
-	for _, expected := range []string{`data-monitor-filter="down"`, `data-monitor-search`, `data-monitor-id="`, "Current latency", "Last 30 checks:", "66.67%"} {
+	for _, expected := range []string{`data-monitor-filter="down"`, `data-monitor-search`, `data-refresh-failed="Refresh failed`, `data-monitor-id="`, "Current latency", "Last 30 checks:", "66.67%"} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("dashboard missing %q: %s", expected, body)
 		}
@@ -609,6 +609,14 @@ func TestLongRangeChartRendering(t *testing.T) {
 	}
 	if got := strings.Count(body, `class="latency-chart"`); got != 4 {
 		t.Fatalf("latency charts = %d, want 4 (recent, 24h, 30d, 90d; none for 1y)", got)
+	}
+	for _, want := range []string{`class="long-range-chart" viewBox="0 0 720 160" role="img"`, `tabindex="0"`, `class="heatmap-table"`, `aria-label=`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("accessible chart markup missing %q", want)
+		}
+	}
+	if got := strings.Count(body, `class="long-range-chart"`); got != strings.Count(body, `class="long-range-chart" viewBox="0 0 720 160" role="img"`) || got != 4 {
+		t.Fatalf("long-range chart focusable definitions = %d, want 4", got)
 	}
 	if got := strings.Count(body, `class="latency-line"`); got != 4 {
 		t.Fatalf("latency lines = %d, want one per latency chart", got)
