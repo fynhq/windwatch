@@ -67,7 +67,7 @@ func TestProxySettingsAndMonitorSelection(t *testing.T) {
 	if proxies[0].PasswordEnc == "" || proxies[0].PasswordEnc == "proxy-password" {
 		t.Fatal("proxy password was not encrypted")
 	}
-	password, err := srv.cipher.Decrypt(proxies[0].PasswordEnc)
+	password, err := srv.cipher.Open(secret.StorageProxyPassword, proxies[0].ID, proxies[0].PasswordEnc)
 	if err != nil || password != "proxy-password" {
 		t.Fatalf("decrypted password=%q err=%v", password, err)
 	}
@@ -111,7 +111,7 @@ func TestProxySettingsAndMonitorSelection(t *testing.T) {
 }
 
 func TestPushMonitorAndHeartbeatEndpoint(t *testing.T) {
-	srv, st, testServer := newWebTestServer(t)
+	_, st, testServer := newWebTestServer(t)
 	client, csrf := setupAdminSession(t, testServer)
 
 	response, err := client.PostForm(testServer.URL+"/monitors", url.Values{
@@ -139,7 +139,7 @@ func TestPushMonitorAndHeartbeatEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PushTokenByMonitorID: %v", err)
 	}
-	plaintext, err := srv.cipher.Decrypt(token.TokenEnc)
+	plaintext, err := st.PushTokenPlaintext(t.Context(), monitors[0].ID)
 	if err != nil {
 		t.Fatalf("decrypt push token: %v", err)
 	}
@@ -247,23 +247,22 @@ func TestTimezoneSettings(t *testing.T) {
 }
 
 func TestPushTokenRegeneration(t *testing.T) {
-	srv, st, testServer := newWebTestServer(t)
+	_, st, testServer := newWebTestServer(t)
 	client, csrf := setupAdminSession(t, testServer)
-	enc, err := srv.cipher.Encrypt("old-push-token")
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
 	id, err := st.CreateMonitorWithPushToken(t.Context(), model.Monitor{
 		Name: "Push", Type: model.MonitorTypePush,
 		Interval: time.Minute, Timeout: 10 * time.Second,
 		FailThreshold: 1, RecoverThreshold: 1, Enabled: true, NotifyEnabled: true,
-	}, time.Now().UTC(), secret.HashToken("old-push-token"), enc)
+	}, "old-push-token", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
 	before, err := st.PushTokenByMonitorID(t.Context(), id)
 	if err != nil {
 		t.Fatalf("PushTokenByMonitorID: %v", err)
+	}
+	if before.TokenHash != secret.HashToken("old-push-token") {
+		t.Fatalf("initial token hash = %q", before.TokenHash)
 	}
 
 	response, err := client.PostForm(testServer.URL+"/monitors/"+strconv.FormatInt(id, 10)+"/push-token", url.Values{
@@ -282,5 +281,12 @@ func TestPushTokenRegeneration(t *testing.T) {
 	}
 	if before.TokenHash == after.TokenHash {
 		t.Fatal("push token hash did not change")
+	}
+	afterPlaintext, err := st.PushTokenPlaintext(t.Context(), id)
+	if err != nil || afterPlaintext == "" || afterPlaintext == "old-push-token" {
+		t.Fatalf("regenerated token plaintext=%q err=%v", afterPlaintext, err)
+	}
+	if after.TokenHash != secret.HashToken(afterPlaintext) {
+		t.Fatal("regenerated token hash does not match plaintext")
 	}
 }

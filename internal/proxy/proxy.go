@@ -57,18 +57,7 @@ func NewConfig(proxyType model.ProxyType, address, username, password string) (*
 	return cfg, nil
 }
 
-func FromStored(stored model.Proxy, decrypt func(string) (string, error)) (*Config, error) {
-	password := ""
-	if stored.PasswordEnc != "" {
-		if decrypt == nil {
-			return nil, errors.New("secret key is not initialized")
-		}
-		value, err := decrypt(stored.PasswordEnc)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt proxy password: %w", err)
-		}
-		password = value
-	}
+func FromStored(stored model.Proxy, password string) (*Config, error) {
 	return NewConfig(stored.Type, stored.Address, stored.Username, password)
 }
 

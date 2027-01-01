@@ -50,7 +50,7 @@
       <h2>{{.I18n.T "monitor.historyTitle"}}</h2>
       <p class="hint">{{.I18n.T "monitor.historyHint"}}</p>
     </div>
-    <div class="history-tabs" role="tablist" aria-label="{{.I18n.T "monitor.historyTabs"}}" data-history-tabs>
+    <div class="history-tabs" role="tablist" aria-label="{{.I18n.T "monitor.historyTabs"}}" data-history-tabs hidden>
       <button type="button" class="history-tab is-active" id="history-tab-recent" role="tab" aria-selected="true" aria-controls="history-recent" data-history-tab="history-recent">{{.I18n.T "monitor.tabRecent"}}</button>
       <button type="button" class="history-tab" id="history-tab-24h" role="tab" aria-selected="false" aria-controls="history-24h" data-history-tab="history-24h" tabindex="-1">{{.I18n.T "monitor.tab24h"}}</button>
       <button type="button" class="history-tab" id="history-tab-30d" role="tab" aria-selected="false" aria-controls="history-30d" data-history-tab="history-30d" tabindex="-1">{{.I18n.T "monitor.tab30d"}}</button>
@@ -72,7 +72,7 @@
     {{end}}
   </div>
 
-  <div class="history-panel" id="history-24h" role="tabpanel" aria-labelledby="history-tab-24h" data-history-panel hidden>
+  <div class="history-panel" id="history-24h" role="tabpanel" aria-labelledby="history-tab-24h" data-history-panel>
     <div class="history-subhead">
       <h3>{{.I18n.T "monitor.history24h"}}</h3>
       <span class="hint">{{.Monitor.BarsSummary}}</span>
@@ -85,7 +85,7 @@
     {{end}}
   </div>
 
-  <div class="history-panel" id="history-30d" role="tabpanel" aria-labelledby="history-tab-30d" data-history-panel hidden>
+  <div class="history-panel" id="history-30d" role="tabpanel" aria-labelledby="history-tab-30d" data-history-panel>
     <div class="history-subhead">
       <h3>{{.I18n.T "monitor.uptime30dChart"}}</h3>
       <span class="hint">{{.I18n.T "monitor.utcDaily"}}</span>
@@ -98,7 +98,7 @@
     {{end}}
   </div>
 
-  <div class="history-panel" id="history-90d" role="tabpanel" aria-labelledby="history-tab-90d" data-history-panel hidden>
+  <div class="history-panel" id="history-90d" role="tabpanel" aria-labelledby="history-tab-90d" data-history-panel>
     <div class="history-subhead">
       <h3>{{.I18n.T "monitor.uptime90dChart"}}</h3>
       <span class="hint">{{.I18n.T "monitor.utcDaily"}}</span>
@@ -110,7 +110,7 @@
     <p class="muted">{{.I18n.T "monitor.noLongRangeData"}}</p>
     {{end}}
   </div>
-  <div class="history-panel" id="history-1y" role="tabpanel" aria-labelledby="history-tab-1y" data-history-panel hidden>
+  <div class="history-panel" id="history-1y" role="tabpanel" aria-labelledby="history-tab-1y" data-history-panel>
     <div class="history-subhead">
       <h3>{{.I18n.T "monitor.uptime1yChart"}}</h3>
       <span class="hint">{{.Monitor.YearHeatmap.Summary}}</span>

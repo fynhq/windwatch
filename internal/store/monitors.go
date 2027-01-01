@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 )
 
 var ErrResultStale = errors.New("monitor changed while result was pending")
@@ -318,17 +319,17 @@ func int64Args(ids []int64) []any {
 }
 
 func (s *Store) CreateMonitor(ctx context.Context, monitor model.Monitor, now time.Time) (int64, error) {
-	return s.createMonitor(ctx, monitor, now, "", "")
+	return s.createMonitor(ctx, monitor, now, "")
 }
 
-func (s *Store) CreateMonitorWithPushToken(ctx context.Context, monitor model.Monitor, now time.Time, tokenHash, tokenEnc string) (int64, error) {
-	if monitor.Type != model.MonitorTypePush || tokenHash == "" || tokenEnc == "" {
+func (s *Store) CreateMonitorWithPushToken(ctx context.Context, monitor model.Monitor, token string, now time.Time) (int64, error) {
+	if monitor.Type != model.MonitorTypePush || token == "" {
 		return 0, errors.New("push token is required for a Push monitor")
 	}
-	return s.createMonitor(ctx, monitor, now, tokenHash, tokenEnc)
+	return s.createMonitor(ctx, monitor, now, token)
 }
 
-func (s *Store) createMonitor(ctx context.Context, monitor model.Monitor, now time.Time, tokenHash, tokenEnc string) (int64, error) {
+func (s *Store) createMonitor(ctx context.Context, monitor model.Monitor, now time.Time, token string) (int64, error) {
 	if err := monitor.Validate(); err != nil {
 		return 0, err
 	}
@@ -395,11 +396,15 @@ func (s *Store) createMonitor(ctx context.Context, monitor model.Monitor, now ti
 	`, id, model.StatusPending, now.UnixMilli(), now.UnixMilli()); err != nil {
 		return 0, fmt.Errorf("insert monitor state: %w", err)
 	}
-	if tokenHash != "" {
+	if token != "" {
+		tokenEnc, err := s.sealSecret(secret.StoragePushToken, id, token)
+		if err != nil {
+			return 0, fmt.Errorf("encrypt push token: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO push_tokens (monitor_id, token_hash, token_enc, created_at_ms)
 			VALUES (?, ?, ?, ?)
-		`, id, tokenHash, tokenEnc, now.UnixMilli()); err != nil {
+		`, id, secret.HashToken(token), tokenEnc, now.UnixMilli()); err != nil {
 			return 0, fmt.Errorf("insert push token: %w", err)
 		}
 	}
@@ -564,8 +569,9 @@ func (s *Store) DeleteMonitor(ctx context.Context, id int64) error {
 	}
 
 	patterns := model.NotificationLikePatternsForMonitor(id)
-	args := make([]any, 0, len(patterns))
-	query := "DELETE FROM notify_log WHERE status = 'pending' AND ("
+	args := make([]any, 0, len(patterns)+1)
+	args = append(args, id)
+	query := "DELETE FROM notify_log WHERE status = 'pending' AND (monitor_id = ? OR (monitor_id = 0 AND ("
 	for index, pattern := range patterns {
 		if index > 0 {
 			query += " OR "
@@ -573,7 +579,7 @@ func (s *Store) DeleteMonitor(ctx context.Context, id int64) error {
 		query += "dedupe_key LIKE ?"
 		args = append(args, pattern)
 	}
-	query += ")"
+	query += ")))"
 	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("delete pending monitor notifications: %w", err)
 	}

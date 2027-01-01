@@ -144,13 +144,13 @@ func TestViewerDetailHidesOperationalConfig(t *testing.T) {
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Visible hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
 	proxyID, err := st.CreateProxy(t.Context(), model.Proxy{
 		Name: "Visible proxy", Type: model.ProxyHTTP, Address: "127.0.0.1:8080",
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
@@ -721,15 +721,11 @@ func TestTrustedProxyPushURL(t *testing.T) {
 	adminClient, _ := setupAdminSession(t, testServer)
 
 	plaintext := "test-push-token"
-	encrypted, err := srv.cipher.Encrypt(plaintext)
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
 	id, err := srv.store.CreateMonitorWithPushToken(t.Context(), model.Monitor{
 		Name: "Heartbeat", Type: model.MonitorTypePush,
 		Interval: time.Minute, Timeout: 10 * time.Second,
 		FailThreshold: 1, RecoverThreshold: 1, Enabled: true, NotifyEnabled: true,
-	}, time.Now(), secret.HashToken(plaintext), encrypted)
+	}, plaintext, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}

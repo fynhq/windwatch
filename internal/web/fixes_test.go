@@ -73,7 +73,7 @@ func TestProxyTestPreservesCandidatePassword(t *testing.T) {
 	if err != nil || len(proxies) != 1 {
 		t.Fatalf("proxies=%+v err=%v", proxies, err)
 	}
-	password, err := srv.cipher.Decrypt(proxies[0].PasswordEnc)
+	password, err := st.ProxyPassword(t.Context(), proxies[0])
 	if err != nil || password != "proxy-secret" {
 		t.Fatalf("stored password = %q err=%v", password, err)
 	}

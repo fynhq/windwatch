@@ -55,7 +55,7 @@ func TestResumeDownMonitorDoesNotReopenOutage(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	scheduler := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	scheduler := NewWithDependencies(st, checker.NewRegistry(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := scheduler.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -218,10 +218,12 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	cipher := testSchedulerCipher(t)
+	st.SetCipher(cipher)
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Test webhook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -238,7 +240,7 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	firstSink := &fakeNotificationSink{store: st}
-	first := NewWithDependencies(st, checker.NewRegistry(), nil, firstSink, logger)
+	first := NewWithDependencies(st, checker.NewRegistry(), firstSink, logger)
 	cert := &model.CertificateInfo{Fingerprint: "restart-fp", Issuer: "CA", NotAfter: now.Add(2 * time.Hour)}
 	first.apply(t.Context(), outcome{
 		monitorID: id,
@@ -254,7 +256,7 @@ func TestWarningIsNotRepeatedAfterRestart(t *testing.T) {
 	}
 
 	secondSink := &fakeNotificationSink{store: st}
-	second := NewWithDependencies(st, checker.NewRegistry(), nil, secondSink, logger)
+	second := NewWithDependencies(st, checker.NewRegistry(), secondSink, logger)
 	second.apply(t.Context(), outcome{
 		monitorID: id,
 		result:    model.CheckResult{Success: true, Certificate: cert},

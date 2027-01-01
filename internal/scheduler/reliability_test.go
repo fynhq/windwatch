@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 )
 
 func TestWarningStatusSinceStableWithoutNotificationChannels(t *testing.T) {
@@ -61,11 +62,16 @@ func TestPushResumeStartsFreshHeartbeatWindow(t *testing.T) {
 		FailThreshold: 1, RecoverThreshold: 1,
 		NotifyEnabled: true, Enabled: true,
 	}
-	id, err := st.CreateMonitorWithPushToken(t.Context(), monitor, now, "hash", "enc")
+	const pushToken = "resume-push-token"
+	id, err := st.CreateMonitorWithPushToken(t.Context(), monitor, pushToken, now)
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
-	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-time.Hour)); err != nil {
+	plain, err := st.PushTokenPlaintext(t.Context(), id)
+	if err != nil || plain != pushToken {
+		t.Fatalf("PushTokenPlaintext=%q err=%v", plain, err)
+	}
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), secret.HashToken(pushToken), now.Add(-time.Hour)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	if err := s.SetMonitorEnabled(t.Context(), id, false); err != nil {

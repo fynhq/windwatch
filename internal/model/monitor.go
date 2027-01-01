@@ -87,7 +87,11 @@ type TCPConfig struct {
 }
 
 func (c TCPConfig) NormalizedHost() string {
-	return strings.Trim(strings.TrimSpace(c.Host), "[]")
+	host := strings.TrimSpace(c.Host)
+	if len(host) >= 2 && host[0] == '[' && host[len(host)-1] == ']' {
+		return host[1 : len(host)-1]
+	}
+	return host
 }
 
 type DockerConfig struct {
@@ -468,8 +472,8 @@ func validateHTTPConfig(cfg HTTPConfig) error {
 }
 
 func validateTCPConfig(cfg TCPConfig) error {
-	host := strings.TrimSpace(cfg.Host)
-	if host == "" || len(host) > MaxTCPHostBytes {
+	host := cfg.NormalizedHost()
+	if host == "" || len(host) > MaxTCPHostBytes || strings.ContainsAny(host, "[]") {
 		return ErrTCPHost
 	}
 	if strings.IndexFunc(host, func(r rune) bool {

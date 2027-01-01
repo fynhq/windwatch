@@ -8,7 +8,24 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 )
+
+func testStoreCipher(t *testing.T) *secret.Cipher {
+	t.Helper()
+	cipher, err := secret.NewCipher([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	return cipher
+}
+
+func setTestCipher(t *testing.T, st *Store) *secret.Cipher {
+	t.Helper()
+	cipher := testStoreCipher(t)
+	st.SetCipher(cipher)
+	return cipher
+}
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()

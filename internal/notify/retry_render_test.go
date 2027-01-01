@@ -17,6 +17,7 @@ import (
 
 	"github.com/fynhq/windwatch/internal/i18n"
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/store"
 )
 
 func TestTelegramRetryAfterParsed(t *testing.T) {
@@ -85,22 +86,31 @@ func TestPendingRecovery(t *testing.T) {
 	defer webhook.Close()
 
 	service.telegramBaseURL = telegram.URL
-	telegramChannel := createTestChannel(t, service, st, "Telegram recovery", model.NotificationChannelTelegram, "111", "", "token", true)
-	webhookChannel := createTestChannel(t, service, st, "Webhook recovery", model.NotificationChannelWebhook, "", webhook.URL, webhookSecret, true)
+	telegramChannel := createTestChannel(t, st, "Telegram recovery", model.NotificationChannelTelegram, "111", "", "token", true)
+	webhookChannel := createTestChannel(t, st, "Webhook recovery", model.NotificationChannelWebhook, "", webhook.URL, webhookSecret, true)
+	monitorID := createTestMonitor(t, st, telegramChannel.ID, webhookChannel.ID)
 
 	now := time.Now().UTC()
-	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:telegram", string(telegramChannel.Type), telegramChannel.ID, telegramChannel.Name, "111", "recovered text", "Example site", now.Add(-time.Minute)); err != nil {
-		t.Fatalf("claim telegram: %v", err)
-	}
-	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:webhook", string(webhookChannel.Type), webhookChannel.ID, webhookChannel.Name, webhookChannel.WebhookRetryTarget(), `{"version":1,"event":"down"}`, "Example site", now.Add(-time.Minute)); err != nil {
-		t.Fatalf("claim webhook: %v", err)
-	}
-	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:expired", string(telegramChannel.Type), telegramChannel.ID, telegramChannel.Name, "111", "expired text", "Example site", now.Add(-25*time.Hour)); err != nil {
-		t.Fatalf("claim expired: %v", err)
-	}
-	if _, _, err := st.ClaimNotificationID(t.Context(), "pending:empty", string(webhookChannel.Type), webhookChannel.ID, webhookChannel.Name, webhookChannel.WebhookRetryTarget(), "", "Example site", now.Add(-time.Minute)); err != nil {
-		t.Fatalf("claim empty: %v", err)
-	}
+	claimNotification(t, st, store.NotificationClaim{
+		DedupeKey: "pending:telegram", Kind: string(model.EventWarnCert), MonitorID: monitorID,
+		Channel: string(telegramChannel.Type), ChannelID: telegramChannel.ID, ChannelName: telegramChannel.Name,
+		MonitorName: "Example site", Target: "111", Payload: "recovered text",
+	}, now.Add(-time.Minute))
+	claimNotification(t, st, store.NotificationClaim{
+		DedupeKey: "pending:webhook", Kind: string(model.EventWarnCert), MonitorID: monitorID,
+		Channel: string(webhookChannel.Type), ChannelID: webhookChannel.ID, ChannelName: webhookChannel.Name,
+		MonitorName: "Example site", Target: webhookChannel.WebhookRetryTarget(), Payload: `{"version":1,"event":"down"}`,
+	}, now.Add(-time.Minute))
+	claimNotification(t, st, store.NotificationClaim{
+		DedupeKey: "pending:expired", Kind: string(model.EventWarnCert), MonitorID: monitorID,
+		Channel: string(telegramChannel.Type), ChannelID: telegramChannel.ID, ChannelName: telegramChannel.Name,
+		MonitorName: "Example site", Target: "111", Payload: "expired text",
+	}, now.Add(-25*time.Hour))
+	claimNotification(t, st, store.NotificationClaim{
+		DedupeKey: "pending:empty", Kind: string(model.EventWarnCert), MonitorID: monitorID,
+		Channel: string(webhookChannel.Type), ChannelID: webhookChannel.ID, ChannelName: webhookChannel.Name,
+		MonitorName: "Example site", Target: webhookChannel.WebhookRetryTarget(), Payload: "",
+	}, now.Add(-time.Minute))
 
 	pending, err := st.PendingNotifications(t.Context(), pendingRecoveryCap)
 	if err != nil {

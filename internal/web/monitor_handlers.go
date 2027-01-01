@@ -32,45 +32,52 @@ func newFormError(key string) error {
 	return &formError{key: key}
 }
 
-func formErrorKey(err error) string {
+func formFailureKey(err error) (string, bool) {
 	var fieldError *formError
 	if errors.As(err, &fieldError) {
-		return fieldError.key
+		return fieldError.key, true
 	}
 	switch {
 	case errors.Is(err, model.ErrMonitorName):
-		return "error.monitorName"
+		return "error.monitorName", true
 	case errors.Is(err, model.ErrMonitorType):
-		return "error.invalidRequest"
+		return "error.invalidRequest", true
 	case errors.Is(err, model.ErrInterval):
-		return "error.interval"
+		return "error.interval", true
 	case errors.Is(err, model.ErrTimeout):
-		return "error.timeout"
+		return "error.timeout", true
 	case errors.Is(err, model.ErrThreshold):
-		return "error.threshold"
+		return "error.threshold", true
 	case errors.Is(err, model.ErrReminderCount):
-		return "error.reminderCount"
+		return "error.reminderCount", true
 	case errors.Is(err, model.ErrReminderInterval):
-		return "error.reminderInterval"
+		return "error.reminderInterval", true
 	case errors.Is(err, model.ErrHTTPURL):
-		return "error.url"
+		return "error.url", true
 	case errors.Is(err, model.ErrHTTPMethod):
-		return "error.method"
+		return "error.method", true
 	case errors.Is(err, model.ErrHTTPStatus):
-		return "error.expectedStatus"
+		return "error.expectedStatus", true
 	case errors.Is(err, model.ErrHTTPKeyword):
-		return "error.keyword"
+		return "error.keyword", true
 	case errors.Is(err, model.ErrTCPHost):
-		return "error.host"
+		return "error.host", true
 	case errors.Is(err, model.ErrTCPPort):
-		return "error.port"
+		return "error.port", true
 	case errors.Is(err, model.ErrDockerContainer):
-		return "error.dockerContainer"
+		return "error.dockerContainer", true
 	case errors.Is(err, model.ErrHTTPSCert):
-		return "error.certCheck"
+		return "error.certCheck", true
 	default:
-		return "error.invalidRequest"
+		return "", false
 	}
+}
+
+func formErrorKey(err error) string {
+	if key, ok := formFailureKey(err); ok {
+		return key
+	}
+	return "error.invalidRequest"
 }
 
 func parseFormValues(r *http.Request) monitorFormValues {
@@ -148,11 +155,16 @@ func buildMonitorFromValues(monitorType model.MonitorType, values monitorFormVal
 	base.NotifyEnabled = values.NotifyEnabled
 	base.ProxyID = nil
 	base.NotificationChannelIDs = nil
+	seenChannels := make(map[int64]struct{}, len(values.ChannelIDs))
 	for _, rawID := range values.ChannelIDs {
 		channelID, err := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
 		if err != nil || channelID <= 0 {
 			return base, newFormError("error.notificationChannelNotFound")
 		}
+		if _, exists := seenChannels[channelID]; exists {
+			continue
+		}
+		seenChannels[channelID] = struct{}{}
 		base.NotificationChannelIDs = append(base.NotificationChannelIDs, channelID)
 	}
 	if monitorType == model.MonitorTypeHTTP || monitorType == model.MonitorTypeTCP {
@@ -294,27 +306,26 @@ func (s *Server) handleMonitorCreate(w http.ResponseWriter, r *http.Request, aut
 	base := model.Monitor{Enabled: true, NotifyEnabled: true}
 	monitor, err := buildMonitorFromValues(monitorType, values, base)
 	if err != nil {
-		s.renderMonitorFormError(w, r, auth, 0, monitorType, values, formErrorKey(err))
+		s.renderMonitorFormFailure(w, r, auth, 0, monitorType, values, err, "create monitor")
 		return
 	}
 	if err := s.validateProxySelection(r, monitor); err != nil {
-		s.renderMonitorFormError(w, r, auth, 0, monitorType, values, formErrorKey(err))
+		s.renderMonitorFormFailure(w, r, auth, 0, monitorType, values, err, "validate monitor proxy")
 		return
 	}
 	if err := s.validateNotificationChannelSelection(r, monitor); err != nil {
-		s.renderMonitorFormError(w, r, auth, 0, monitorType, values, formErrorKey(err))
+		s.renderMonitorFormFailure(w, r, auth, 0, monitorType, values, err, "validate monitor notification channels")
 		return
 	}
 	var id int64
-	var tokenHash, tokenEnc string
 	if monitor.Type == model.MonitorTypePush {
-		tokenHash, tokenEnc, err = s.generatePushToken()
-		if err != nil {
-			s.log.Error("create push token", "error", err)
+		token, tokenErr := s.generatePushToken()
+		if tokenErr != nil {
+			s.log.Error("create push token", "error", tokenErr)
 			s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 			return
 		}
-		id, err = s.store.CreateMonitorWithPushToken(r.Context(), monitor, s.now().UTC(), tokenHash, tokenEnc)
+		id, err = s.store.CreateMonitorWithPushToken(r.Context(), monitor, token, s.now().UTC())
 	} else {
 		id, err = s.store.CreateMonitor(r.Context(), monitor, s.now().UTC())
 	}
@@ -335,16 +346,8 @@ func (s *Server) handleMonitorCreate(w http.ResponseWriter, r *http.Request, aut
 	http.Redirect(w, r, fmt.Sprintf("/monitors/%d?notice=%s", id, notice), http.StatusSeeOther)
 }
 
-func (s *Server) generatePushToken() (string, string, error) {
-	token, err := secret.RandomToken(32)
-	if err != nil {
-		return "", "", err
-	}
-	encrypted, err := s.cipher.Encrypt(token)
-	if err != nil {
-		return "", "", err
-	}
-	return secret.HashToken(token), encrypted, nil
+func (s *Server) generatePushToken() (string, error) {
+	return secret.RandomToken(32)
 }
 
 func (s *Server) handleMonitorPushToken(w http.ResponseWriter, r *http.Request, auth model.AuthInfo) {
@@ -369,13 +372,13 @@ func (s *Server) handleMonitorPushToken(w http.ResponseWriter, r *http.Request, 
 		s.renderError(w, r, http.StatusBadRequest, "error.invalidRequest")
 		return
 	}
-	tokenHash, tokenEnc, err := s.generatePushToken()
+	token, err := s.generatePushToken()
 	if err != nil {
 		s.log.Error("regenerate push token", "monitor_id", id, "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
 	}
-	if err := s.store.ReplacePushToken(r.Context(), id, tokenHash, tokenEnc, s.now().UTC()); err != nil {
+	if err := s.store.ReplacePushToken(r.Context(), id, token, s.now().UTC()); err != nil {
 		s.log.Error("replace push token", "monitor_id", id, "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
@@ -409,6 +412,15 @@ func (s *Server) validateNotificationChannelSelection(r *http.Request, monitor m
 		}
 	}
 	return nil
+}
+
+func (s *Server) renderMonitorFormFailure(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, monitorID int64, monitorType model.MonitorType, values monitorFormValues, err error, action string) {
+	if key, ok := formFailureKey(err); ok {
+		s.renderMonitorFormError(w, r, auth, monitorID, monitorType, values, key)
+		return
+	}
+	s.log.Error(action, "monitor_id", monitorID, "error", err)
+	s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 }
 
 func (s *Server) renderMonitorFormError(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, monitorID int64, monitorType model.MonitorType, values monitorFormValues, errorKey string) {
@@ -485,15 +497,15 @@ func (s *Server) handleMonitorUpdate(w http.ResponseWriter, r *http.Request, aut
 	values := parseFormValues(r)
 	monitor, err := buildMonitorFromValues(existing.Type, values, existing)
 	if err != nil {
-		s.renderMonitorFormError(w, r, auth, id, existing.Type, values, formErrorKey(err))
+		s.renderMonitorFormFailure(w, r, auth, id, existing.Type, values, err, "update monitor")
 		return
 	}
 	if err := s.validateProxySelection(r, monitor); err != nil {
-		s.renderMonitorFormError(w, r, auth, id, existing.Type, values, formErrorKey(err))
+		s.renderMonitorFormFailure(w, r, auth, id, existing.Type, values, err, "validate monitor proxy")
 		return
 	}
 	if err := s.validateNotificationChannelSelection(r, monitor); err != nil {
-		s.renderMonitorFormError(w, r, auth, id, existing.Type, values, formErrorKey(err))
+		s.renderMonitorFormFailure(w, r, auth, id, existing.Type, values, err, "validate monitor notification channels")
 		return
 	}
 	if err := s.store.UpdateMonitor(r.Context(), monitor, s.now().UTC()); err != nil {

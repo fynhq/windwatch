@@ -103,7 +103,7 @@ func (s *Server) handleProxyTest(w http.ResponseWriter, r *http.Request, auth mo
 			s.renderProxyTestError(w, r, auth, values, existing, "error.proxyPasswordRequired", "")
 			return
 		}
-		decrypted, err := s.proxyFormPassword(values.PasswordCiphertext, existing, endpointUnchanged)
+		decrypted, err := s.proxyFormPassword(values.PasswordCiphertext)
 		if err != nil {
 			s.renderProxyTestError(w, r, auth, values, existing, "error.invalidRequest", "")
 			return
@@ -115,7 +115,7 @@ func (s *Server) handleProxyTest(w http.ResponseWriter, r *http.Request, auth mo
 			s.renderProxyTestError(w, r, auth, values, existing, "error.proxyPasswordRequired", "")
 			return
 		}
-		decrypted, err := s.cipher.Decrypt(existing.PasswordEnc)
+		decrypted, err := s.store.ProxyPassword(r.Context(), *existing)
 		if err != nil {
 			s.log.Error("decrypt proxy password for test", "proxy_id", existing.ID, "error", err)
 			s.renderError(w, r, http.StatusInternalServerError, "error.internal")
@@ -145,46 +145,39 @@ func (s *Server) handleProxyTest(w http.ResponseWriter, r *http.Request, auth mo
 }
 
 func (s *Server) renderProxyTestSuccess(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values proxyFormValues, existing *model.Proxy) {
-	page, err := s.loadProxySettingsPage(r, auth)
-	if err != nil {
-		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
-		return
-	}
-	if err := s.prepareProxyPassword(&values); err != nil {
-		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
-		return
-	}
-	page.ProxyFormOpen = true
-	page.ProxyForm = values
-	page.Notice = page.I18n.T("notice.proxyTestOK")
-	if existing != nil {
-		page.ProxyFormEdit = true
-		page.ProxyFormAction = "/settings/proxies/" + strconv.FormatInt(existing.ID, 10)
-		page.ProxyTestAction = page.ProxyFormAction + "/test"
-	}
-	s.render(w, "settings_proxies", http.StatusOK, page)
+	s.renderProxyTestResult(w, r, auth, values, existing, "notice.proxyTestOK", "", "", http.StatusOK)
 }
 
 func (s *Server) renderProxyTestError(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values proxyFormValues, existing *model.Proxy, errorKey, detail string) {
+	s.renderProxyTestResult(w, r, auth, values, existing, "", errorKey, detail, http.StatusBadRequest)
+}
+
+func (s *Server) renderProxyTestResult(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values proxyFormValues, existing *model.Proxy, noticeKey, errorKey, detail string, status int) {
 	page, err := s.loadProxySettingsPage(r, auth)
 	if err != nil {
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
 	}
 	if err := s.prepareProxyPassword(&values); err != nil {
+		s.log.Error("prepare proxy password for render", "error", err)
 		s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 		return
 	}
 	page.ProxyFormOpen = true
 	page.ProxyForm = values
-	page.Error = page.I18n.T(errorKey)
+	if noticeKey != "" {
+		page.Notice = page.I18n.T(noticeKey)
+	}
+	if errorKey != "" {
+		page.Error = page.I18n.T(errorKey)
+	}
 	page.ProxyTestDetail = detail
 	if existing != nil {
 		page.ProxyFormEdit = true
 		page.ProxyFormAction = "/settings/proxies/" + strconv.FormatInt(existing.ID, 10)
 		page.ProxyTestAction = page.ProxyFormAction + "/test"
 	}
-	s.render(w, "settings_proxies", http.StatusBadRequest, page)
+	s.render(w, "settings_proxies", status, page)
 }
 
 func truncateDetail(value string) string {
@@ -196,12 +189,16 @@ func (s *Server) handleProxyCreate(w http.ResponseWriter, r *http.Request, auth 
 		return
 	}
 	values := parseProxyForm(r)
-	proxy, err := s.proxyFromValues(values, nil)
+	proxy, password, err := s.proxyFromValues(values, nil)
 	if err != nil {
-		s.renderSettingsError(w, r, auth, values, 0, formErrorKey(err))
+		s.renderSettingsFormFailure(w, r, auth, values, 0, err, "create proxy")
 		return
 	}
-	if _, err := s.store.CreateProxy(r.Context(), proxy, s.now().UTC()); err != nil {
+	passwordValue := ""
+	if password != nil {
+		passwordValue = *password
+	}
+	if _, err := s.store.CreateProxy(r.Context(), proxy, passwordValue, s.now().UTC()); err != nil {
 		if errors.Is(err, store.ErrProxyNameTaken) {
 			s.renderSettingsError(w, r, auth, values, 0, "error.proxyNameTaken")
 			return
@@ -232,12 +229,12 @@ func (s *Server) handleProxyUpdate(w http.ResponseWriter, r *http.Request, auth 
 		return
 	}
 	values := parseProxyForm(r)
-	proxy, err := s.proxyFromValues(values, &existing)
+	proxy, password, err := s.proxyFromValues(values, &existing)
 	if err != nil {
-		s.renderSettingsError(w, r, auth, values, id, formErrorKey(err))
+		s.renderSettingsFormFailure(w, r, auth, values, id, err, "update proxy")
 		return
 	}
-	if err := s.store.UpdateProxy(r.Context(), proxy, s.now().UTC()); err != nil {
+	if err := s.store.UpdateProxy(r.Context(), proxy, password, s.now().UTC()); err != nil {
 		if errors.Is(err, store.ErrProxyNameTaken) {
 			s.renderSettingsError(w, r, auth, values, id, "error.proxyNameTaken")
 			return
@@ -281,14 +278,11 @@ func (s *Server) prepareProxyPassword(values *proxyFormValues) error {
 
 const proxyFormPurpose = "proxy-form"
 
-func (s *Server) proxyFormPassword(ciphertext string, existing *model.Proxy, allowStored bool) (string, error) {
-	if allowStored && existing != nil && ciphertext == existing.PasswordEnc {
-		return s.cipher.Decrypt(ciphertext)
-	}
+func (s *Server) proxyFormPassword(ciphertext string) (string, error) {
 	return s.cipher.DecryptWithPurpose(proxyFormPurpose, ciphertext)
 }
 
-func (s *Server) proxyFromValues(values proxyFormValues, existing *model.Proxy) (model.Proxy, error) {
+func (s *Server) proxyFromValues(values proxyFormValues, existing *model.Proxy) (model.Proxy, *string, error) {
 	proxy := model.Proxy{
 		Name:     strings.TrimSpace(values.Name),
 		Type:     values.Type,
@@ -299,37 +293,33 @@ func (s *Server) proxyFromValues(values proxyFormValues, existing *model.Proxy) 
 	if existing != nil {
 		proxy.ID = existing.ID
 		proxy.CreatedAt = existing.CreatedAt
+		proxy.PasswordEnc = existing.PasswordEnc
 		endpointUnchanged = proxyEndpointUnchanged(*existing, values.Type, strings.TrimSpace(values.Address), values.Username)
-		if endpointUnchanged {
-			proxy.PasswordEnc = existing.PasswordEnc
-		} else if values.Password == "" && values.PasswordCiphertext == "" && existing.PasswordEnc != "" {
-			return model.Proxy{}, newFormError("error.proxyPasswordRequired")
+		if !endpointUnchanged && values.Password == "" && values.PasswordCiphertext == "" && existing.PasswordEnc != "" {
+			return model.Proxy{}, nil, newFormError("error.proxyPasswordRequired")
 		}
 	}
+	var newPassword *string
 	if values.Password != "" {
-		encrypted, err := s.cipher.Encrypt(values.Password)
-		if err != nil {
-			return model.Proxy{}, err
-		}
-		proxy.PasswordEnc = encrypted
+		password := values.Password
+		newPassword = &password
 	} else if values.PasswordCiphertext != "" {
 		if existing != nil && !endpointUnchanged && values.PasswordCiphertext == existing.PasswordEnc {
-			return model.Proxy{}, newFormError("error.proxyPasswordRequired")
+			return model.Proxy{}, nil, newFormError("error.proxyPasswordRequired")
 		}
-		password, err := s.proxyFormPassword(values.PasswordCiphertext, existing, endpointUnchanged)
+		password, err := s.proxyFormPassword(values.PasswordCiphertext)
 		if err != nil {
-			return model.Proxy{}, newFormError("error.invalidRequest")
+			return model.Proxy{}, nil, newFormError("error.invalidRequest")
 		}
-		encrypted, err := s.cipher.Encrypt(password)
-		if err != nil {
-			return model.Proxy{}, err
-		}
-		proxy.PasswordEnc = encrypted
+		newPassword = &password
+	} else if existing == nil {
+		empty := ""
+		newPassword = &empty
 	}
 	if err := proxy.Validate(); err != nil {
-		return model.Proxy{}, newFormError(proxyValidationKey(err))
+		return model.Proxy{}, nil, newFormError(proxyValidationKey(err))
 	}
-	return proxy, nil
+	return proxy, newPassword, nil
 }
 
 func proxyEndpointUnchanged(existing model.Proxy, proxyType model.ProxyType, address, username string) bool {
@@ -360,6 +350,15 @@ func proxyValidationKey(err error) string {
 	default:
 		return "error.invalidRequest"
 	}
+}
+
+func (s *Server) renderSettingsFormFailure(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values proxyFormValues, editingID int64, err error, action string) {
+	if key, ok := formFailureKey(err); ok {
+		s.renderSettingsError(w, r, auth, values, editingID, key)
+		return
+	}
+	s.log.Error(action, "proxy_id", editingID, "error", err)
+	s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 }
 
 func (s *Server) renderSettingsError(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values proxyFormValues, editingID int64, errorKey string) {

@@ -40,6 +40,27 @@ func TestNewCreatesTodaysFileAndAppends(t *testing.T) {
 	}
 }
 
+func TestRotateTightensExistingFilePermissions(t *testing.T) {
+	dir := t.TempDir()
+	fixed := time.Date(2026, 10, 28, 12, 0, 0, 0, time.Local)
+	name := filepath.Join(dir, filePrefix+fixed.Format(dateFormat)+fileSuffix)
+	if err := os.WriteFile(name, []byte("old\n"), 0o644); err != nil {
+		t.Fatalf("seed log: %v", err)
+	}
+	w := &Writer{dir: dir, now: func() time.Time { return fixed }}
+	if err := w.rotate(fixed); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	defer w.Close()
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatalf("stat log: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("existing log mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
 func TestRotatesOnDateChange(t *testing.T) {
 	dir := t.TempDir()
 	w, err := New(dir)

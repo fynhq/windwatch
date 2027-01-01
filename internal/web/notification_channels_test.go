@@ -19,7 +19,7 @@ func TestNotificationChannelsCreateEditTest(t *testing.T) {
 
 	proxyID, err := st.CreateProxy(t.Context(), model.Proxy{
 		Name: "Telegram proxy", Type: model.ProxyHTTP, Address: "127.0.0.1:7890",
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestNotificationChannelsCreateEditTest(t *testing.T) {
 	if telegram.SecretEnc == "" || telegram.SecretEnc == "123456:bot-token" {
 		t.Fatal("telegram token was stored in plaintext")
 	}
-	if decoded, err := srv.cipher.Decrypt(telegram.SecretEnc); err != nil || decoded != "123456:bot-token" {
+	if decoded, err := st.NotificationChannelSecret(telegram); err != nil || decoded != "123456:bot-token" {
 		t.Fatalf("decrypted token=%q err=%v", decoded, err)
 	}
 	if webhook.Name != "Alerts Hook" || webhook.WebhookURL != "https://example.com/hook" || !webhook.Enabled ||
@@ -84,6 +84,9 @@ func TestNotificationChannelsCreateEditTest(t *testing.T) {
 	}
 	if webhook.SecretEnc == "" || webhook.SecretEnc == "hook-secret" {
 		t.Fatal("webhook secret was stored in plaintext")
+	}
+	if decoded, err := st.NotificationChannelSecret(webhook); err != nil || decoded != "hook-secret" {
+		t.Fatalf("decrypted webhook secret=%q err=%v", decoded, err)
 	}
 
 	response, err = client.Get(testServer.URL + "/settings/notifications")
@@ -140,6 +143,9 @@ func TestNotificationChannelsCreateEditTest(t *testing.T) {
 	if err != nil || updated.Language != model.NotificationLanguageZH {
 		t.Fatalf("updated channel language = %q err=%v", updated.Language, err)
 	}
+	if decoded, err := st.NotificationChannelSecret(updated); err != nil || decoded != "123456:bot-token" {
+		t.Fatalf("preserved token=%q err=%v", decoded, err)
+	}
 
 	response, err = client.PostForm(testServer.URL+"/settings/notifications/channels/"+strconv.FormatInt(telegram.ID, 10)+"/test", url.Values{
 		"csrf_token": {csrf},
@@ -176,7 +182,7 @@ func TestNotificationChannelValidation(t *testing.T) {
 	if _, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Existing", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
-	}, time.Now().UTC()); err != nil {
+	}, "", time.Now().UTC()); err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
 
@@ -292,7 +298,7 @@ func TestNotificationChannelDeleteAndDisable(t *testing.T) {
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Disabled hook", Type: model.NotificationChannelWebhook, Enabled: false,
 		WebhookURL: "https://example.com/hook",
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -448,20 +454,59 @@ func TestNotificationDeliveryLogIsLocalized(t *testing.T) {
 	client, _ := setupAdminSession(t, testServer)
 
 	now := time.Now().UTC()
+	monitorID, err := st.CreateMonitor(t.Context(), model.Monitor{
+		Name: "Example site", Type: model.MonitorTypeHTTP,
+		HTTP:     &model.HTTPConfig{URL: "https://example.com", Method: "GET", ExpectedStatus: "200-299"},
+		Interval: time.Minute, Timeout: 10 * time.Second,
+		FailThreshold: 1, RecoverThreshold: 1, Enabled: true, NotifyEnabled: true,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateMonitor: %v", err)
+	}
 	channel := model.NotificationChannel{
 		Name: "Primary hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
 	}
-	channelID, err := st.CreateNotificationChannel(t.Context(), channel, now)
+	channelID, err := st.CreateNotificationChannel(t.Context(), channel, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
-	claimed, _, err := st.ClaimNotificationID(t.Context(), "down:1:1000", string(channel.Type), channelID, channel.Name, "https://example.com/hook", `{"version":1,"event":"down","text":"delivery-body"}`, "Example site", now)
+	target := "https://example.com/hook"
+	dedupeKey := model.StateNotificationKey(model.NotificationKindDown, monitorID, time.UnixMilli(1000).UTC())
+	claimed, _, err := st.ClaimNotificationID(t.Context(), store.NotificationClaim{
+		DedupeKey:   dedupeKey,
+		Kind:        model.NotificationKindDown,
+		MonitorID:   monitorID,
+		Channel:     string(channel.Type),
+		ChannelID:   channelID,
+		ChannelName: channel.Name,
+		MonitorName: "Example site",
+		Target:      target,
+		Payload:     `{"version":1,"event":"down","text":"delivery-body"}`,
+	}, now)
 	if err != nil || !claimed {
 		t.Fatalf("ClaimNotification claimed=%v err=%v", claimed, err)
 	}
-	if err := st.CompleteNotification(t.Context(), "down:1:1000", string(channel.Type), channelID, "https://example.com/hook", "sent", "", now); err != nil {
+	if err := st.CompleteNotification(t.Context(), dedupeKey, string(channel.Type), channelID, target, "sent", "", now); err != nil {
 		t.Fatalf("CompleteNotification: %v", err)
+	}
+	structuredKey := "structured-up-log"
+	claimed, _, err = st.ClaimNotificationID(t.Context(), store.NotificationClaim{
+		DedupeKey:   structuredKey,
+		Kind:        model.NotificationKindUp,
+		MonitorID:   monitorID,
+		Channel:     string(channel.Type),
+		ChannelID:   channelID,
+		ChannelName: channel.Name,
+		MonitorName: "Example site",
+		Target:      target,
+		Payload:     `{"version":1,"event":"up","text":"recovery-body"}`,
+	}, now.Add(time.Second))
+	if err != nil || !claimed {
+		t.Fatalf("ClaimNotification structured claimed=%v err=%v", claimed, err)
+	}
+	if err := st.CompleteNotification(t.Context(), structuredKey, string(channel.Type), channelID, target, "sent", "", now.Add(time.Second)); err != nil {
+		t.Fatalf("CompleteNotification structured: %v", err)
 	}
 
 	response, err := client.Get(testServer.URL + "/settings/logs")
@@ -470,7 +515,7 @@ func TestNotificationDeliveryLogIsLocalized(t *testing.T) {
 	}
 	body := readResponseBody(t, response)
 	for _, want := range []string{
-		"Primary hook", "Webhook", "Example site", ">Sent<", "Down alert",
+		"Primary hook", "Webhook", "Example site", ">Sent<", "Down alert", "Recovery",
 		`data-notification-content`, `data-notification-content-dialog`,
 		`data-notification-content-field="payload"`, "delivery-body",
 	} {
@@ -495,7 +540,7 @@ func TestNotificationDeliveryLogIsLocalized(t *testing.T) {
 		t.Fatalf("GET settings logs in Chinese: %v", err)
 	}
 	body = readResponseBody(t, response)
-	for _, want := range []string{"Primary hook", "Webhook", "Example site", ">已发送<", "查看内容", "异常通知"} {
+	for _, want := range []string{"Primary hook", "Webhook", "Example site", ">已发送<", "查看内容", "异常通知", "恢复通知"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Chinese delivery log missing %q: %s", want, body)
 		}
@@ -596,7 +641,7 @@ func TestMonitorSelectsNotificationChannels(t *testing.T) {
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Ops hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -675,7 +720,7 @@ func TestWebhookURLIsNotEchoedInEditForm(t *testing.T) {
 	id, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Secret hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hooks/" + secret + "?token=" + secret,
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}

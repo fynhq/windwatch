@@ -67,19 +67,19 @@ func ParseNotificationPolicy(warningCount, warningInterval, failureCount, failur
 	defaults := DefaultNotificationPolicy()
 	policy := defaults
 	var err error
-	policy.WarningReminderCount, err = parseReminderInt(warningCount, defaults.WarningReminderCount, MaxNotificationReminders, ErrReminderCount)
+	policy.WarningReminderCount, err = parseReminderInt(warningCount, defaults.WarningReminderCount, MinNotificationReminders, MaxNotificationReminders, ErrReminderCount)
 	if err != nil {
 		return NotificationPolicy{}, err
 	}
-	policy.FailureReminderCount, err = parseReminderInt(failureCount, defaults.FailureReminderCount, MaxNotificationReminders, ErrReminderCount)
+	policy.FailureReminderCount, err = parseReminderInt(failureCount, defaults.FailureReminderCount, MinNotificationReminders, MaxNotificationReminders, ErrReminderCount)
 	if err != nil {
 		return NotificationPolicy{}, err
 	}
-	warningMinutes, err := parseReminderInt(warningInterval, DefaultWarningReminderIntervalMinutes, MaxReminderIntervalMinutes, ErrReminderInterval)
+	warningMinutes, err := parseReminderInt(warningInterval, DefaultWarningReminderIntervalMinutes, MinReminderIntervalMinutes, MaxReminderIntervalMinutes, ErrReminderInterval)
 	if err != nil {
 		return NotificationPolicy{}, err
 	}
-	failureMinutes, err := parseReminderInt(failureInterval, DefaultFailureReminderIntervalMinutes, MaxReminderIntervalMinutes, ErrReminderInterval)
+	failureMinutes, err := parseReminderInt(failureInterval, DefaultFailureReminderIntervalMinutes, MinReminderIntervalMinutes, MaxReminderIntervalMinutes, ErrReminderInterval)
 	if err != nil {
 		return NotificationPolicy{}, err
 	}
@@ -91,13 +91,13 @@ func ParseNotificationPolicy(warningCount, warningInterval, failureCount, failur
 	return policy, nil
 }
 
-func parseReminderInt(value string, fallback, maxValue int, sentinel error) (int, error) {
+func parseReminderInt(value string, fallback, minValue, maxValue int, sentinel error) (int, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return fallback, nil
 	}
 	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed < 0 || parsed > maxValue {
+	if err != nil || parsed < minValue || parsed > maxValue {
 		return 0, sentinel
 	}
 	return parsed, nil
@@ -124,6 +124,8 @@ type Notification struct {
 type NotificationLog struct {
 	ID            int64
 	DedupeKey     string
+	Kind          string
+	MonitorID     int64
 	Channel       string
 	ChannelID     int64
 	ChannelName   string

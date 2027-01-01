@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 )
 
 const proxySelect = `
@@ -63,16 +64,21 @@ func (s *Store) ProxyByID(ctx context.Context, id int64) (model.Proxy, error) {
 	return scanProxy(s.reader().QueryRowContext(ctx, proxySelect+" WHERE id = ?", id))
 }
 
-func (s *Store) CreateProxy(ctx context.Context, proxy model.Proxy, now time.Time) (int64, error) {
+func (s *Store) CreateProxy(ctx context.Context, proxy model.Proxy, password string, now time.Time) (int64, error) {
 	if err := proxy.Validate(); err != nil {
 		return 0, err
 	}
-	result, err := s.db.ExecContext(ctx, `
+	now = now.UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin proxy creation: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO proxies (name, type, address, username, password_enc, created_at_ms, updated_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, '', ?, ?)
 	`,
-		proxy.Name, proxy.Type, proxy.Address, proxy.Username, proxy.PasswordEnc,
-		now.UTC().UnixMilli(), now.UTC().UnixMilli(),
+		proxy.Name, proxy.Type, proxy.Address, proxy.Username, now.UnixMilli(), now.UnixMilli(),
 	)
 	if err != nil {
 		if isUniqueConstraint(err) {
@@ -84,10 +90,22 @@ func (s *Store) CreateProxy(ctx context.Context, proxy model.Proxy, now time.Tim
 	if err != nil {
 		return 0, fmt.Errorf("read proxy id: %w", err)
 	}
+	if password != "" {
+		encrypted, err := s.sealSecret(secret.StorageProxyPassword, id, password)
+		if err != nil {
+			return 0, fmt.Errorf("encrypt proxy password: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE proxies SET password_enc = ? WHERE id = ?", encrypted, id); err != nil {
+			return 0, fmt.Errorf("store proxy password: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit proxy creation: %w", err)
+	}
 	return id, nil
 }
 
-func (s *Store) UpdateProxy(ctx context.Context, proxy model.Proxy, now time.Time) error {
+func (s *Store) UpdateProxy(ctx context.Context, proxy model.Proxy, password *string, now time.Time) error {
 	if err := proxy.Validate(); err != nil {
 		return err
 	}
@@ -97,14 +115,27 @@ func (s *Store) UpdateProxy(ctx context.Context, proxy model.Proxy, now time.Tim
 	}
 	defer tx.Rollback()
 
-	result, err := tx.ExecContext(ctx, `
-		UPDATE proxies
-		SET name = ?, type = ?, address = ?, username = ?, password_enc = ?, updated_at_ms = ?
-		WHERE id = ?
-	`,
-		proxy.Name, proxy.Type, proxy.Address, proxy.Username, proxy.PasswordEnc,
-		now.UTC().UnixMilli(), proxy.ID,
-	)
+	var result sql.Result
+	if password == nil {
+		result, err = tx.ExecContext(ctx, `
+			UPDATE proxies
+			SET name = ?, type = ?, address = ?, username = ?, updated_at_ms = ?
+			WHERE id = ?
+		`, proxy.Name, proxy.Type, proxy.Address, proxy.Username, now.UTC().UnixMilli(), proxy.ID)
+	} else {
+		encrypted := ""
+		if *password != "" {
+			encrypted, err = s.sealSecret(secret.StorageProxyPassword, proxy.ID, *password)
+			if err != nil {
+				return fmt.Errorf("encrypt proxy password: %w", err)
+			}
+		}
+		result, err = tx.ExecContext(ctx, `
+			UPDATE proxies
+			SET name = ?, type = ?, address = ?, username = ?, password_enc = ?, updated_at_ms = ?
+			WHERE id = ?
+		`, proxy.Name, proxy.Type, proxy.Address, proxy.Username, encrypted, now.UTC().UnixMilli(), proxy.ID)
+	}
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return ErrProxyNameTaken
@@ -125,6 +156,25 @@ func (s *Store) UpdateProxy(ctx context.Context, proxy model.Proxy, now time.Tim
 		return fmt.Errorf("commit proxy update: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) ProxyPassword(ctx context.Context, proxy model.Proxy) (string, error) {
+	if proxy.PasswordEnc == "" {
+		return "", nil
+	}
+	return s.openSecret(secret.StorageProxyPassword, proxy.ID, proxy.PasswordEnc)
+}
+
+func (s *Store) ProxyConnection(ctx context.Context, id int64) (model.Proxy, string, error) {
+	proxy, err := s.ProxyByID(ctx, id)
+	if err != nil {
+		return model.Proxy{}, "", err
+	}
+	password, err := s.ProxyPassword(ctx, proxy)
+	if err != nil {
+		return model.Proxy{}, "", err
+	}
+	return proxy, password, nil
 }
 
 func (s *Store) DeleteProxy(ctx context.Context, id int64) error {

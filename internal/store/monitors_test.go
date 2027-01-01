@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -313,5 +314,142 @@ func TestMonitorDeleteCascadesHistory(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Fatalf("events were not cascaded: %+v", events)
+	}
+}
+
+func TestDeleteMonitorCleansStructuredAndLegacyPendingNotifications(t *testing.T) {
+	ctx := t.Context()
+	st := newStoreTest(t)
+	setTestCipher(t, st)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	channelID, err := st.CreateNotificationChannel(ctx, model.NotificationChannel{
+		Name: "Cleanup hook", Type: model.NotificationChannelWebhook, Enabled: true,
+		WebhookURL: "https://example.com/cleanup-hook",
+	}, "", now)
+	if err != nil {
+		t.Fatalf("CreateNotificationChannel: %v", err)
+	}
+	channel, err := st.NotificationChannelByID(ctx, channelID)
+	if err != nil {
+		t.Fatalf("NotificationChannelByID: %v", err)
+	}
+	target := channel.WebhookRetryTarget()
+	channelType := string(channel.Type)
+
+	monitorID := createStoreHTTPMonitor(t, st, "Delete cleanup")
+	otherID := createStoreHTTPMonitor(t, st, "Delete cleanup other")
+	claim := func(key, kind string, ownerID int64) {
+		t.Helper()
+		ok, id, err := st.ClaimNotificationID(ctx, NotificationClaim{
+			DedupeKey: key, Kind: kind, MonitorID: ownerID,
+			Channel: channelType, ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: "Delete cleanup", Target: target, Payload: "payload",
+		}, now)
+		if err != nil || !ok || id <= 0 {
+			t.Fatalf("ClaimNotificationID(%q): ok=%v id=%d err=%v", key, ok, id, err)
+		}
+	}
+	const (
+		pendingDownKey  = "structured-pending-down"
+		pendingWarnKey  = "structured-pending-warn"
+		sentKey         = "structured-sent-down"
+		failedKey       = "structured-failed-up"
+		otherPendingKey = "structured-other-pending"
+	)
+	claim(pendingDownKey, model.NotificationKindDown, monitorID)
+	claim(pendingWarnKey, model.NotificationKindWarnCert, monitorID)
+	claim(sentKey, model.NotificationKindDown, monitorID)
+	if err := st.CompleteNotification(ctx, sentKey, channelType, channel.ID, target, "sent", "", now); err != nil {
+		t.Fatalf("CompleteNotification: %v", err)
+	}
+	claim(failedKey, model.NotificationKindUp, monitorID)
+	if err := st.FailNotification(ctx, failedKey, channelType, channel.ID, target, "failed", 1, now); err != nil {
+		t.Fatalf("FailNotification: %v", err)
+	}
+	claim(otherPendingKey, model.NotificationKindDown, otherID)
+
+	legacyChannelID := channel.ID + 1000
+	const legacyTarget = "legacy-target"
+	insertLegacy := func(key, status string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, `
+			INSERT INTO notify_log (
+				dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, payload, created_at_ms
+			) VALUES (?, ?, ?, 'Legacy hook', 'Legacy monitor', ?, ?, '', ?)
+		`, key, channelType, legacyChannelID, legacyTarget, status, now.UnixMilli()); err != nil {
+			t.Fatalf("insert legacy notification %q: %v", key, err)
+		}
+	}
+	legacyPendingKeys := []string{
+		fmt.Sprintf("down:%d:legacy-pending", monitorID),
+		fmt.Sprintf("up:%d:legacy-pending", monitorID),
+		fmt.Sprintf("remind_down:%d:legacy-pending", monitorID),
+		fmt.Sprintf("warn_cert:%d:legacy-pending", monitorID),
+		fmt.Sprintf("remind_warning:%d:legacy-pending", monitorID),
+	}
+	for _, key := range legacyPendingKeys {
+		insertLegacy(key, "pending")
+	}
+	legacySentKey := fmt.Sprintf("down:%d:legacy-sent", monitorID)
+	legacyFailedKey := fmt.Sprintf("down:%d:legacy-failed", monitorID)
+	legacyOtherKey := fmt.Sprintf("down:%d:legacy-other-pending", otherID)
+	insertLegacy(legacySentKey, "sent")
+	insertLegacy(legacyFailedKey, "failed")
+	insertLegacy(legacyOtherKey, "pending")
+
+	if err := st.DeleteMonitor(ctx, monitorID); err != nil {
+		t.Fatalf("DeleteMonitor: %v", err)
+	}
+
+	want := map[string]string{
+		sentKey:         "sent",
+		failedKey:       "failed",
+		otherPendingKey: "pending",
+		legacySentKey:   "sent",
+		legacyFailedKey: "failed",
+		legacyOtherKey:  "pending",
+	}
+	rows, err := st.db.QueryContext(ctx, "SELECT dedupe_key, status FROM notify_log ORDER BY dedupe_key")
+	if err != nil {
+		t.Fatalf("query remaining notifications: %v", err)
+	}
+	got := make(map[string]string)
+	for rows.Next() {
+		var key, status string
+		if err := rows.Scan(&key, &status); err != nil {
+			rows.Close()
+			t.Fatalf("scan remaining notification: %v", err)
+		}
+		if _, exists := got[key]; exists {
+			rows.Close()
+			t.Fatalf("duplicate notify_log dedupe key %q", key)
+		}
+		got[key] = status
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("iterate remaining notifications: %v", err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("close remaining notifications: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("remaining notifications = %v, want %v", got, want)
+	}
+	for key, status := range want {
+		if got[key] != status {
+			t.Fatalf("remaining notification %q status = %q, want %q", key, got[key], status)
+		}
+	}
+	var sentMonitorID int64
+	var sentKind string
+	if err := st.db.QueryRowContext(ctx, `
+		SELECT monitor_id, kind FROM notify_log WHERE dedupe_key = ?
+	`, sentKey).Scan(&sentMonitorID, &sentKind); err != nil {
+		t.Fatalf("read preserved structured notification: %v", err)
+	}
+	if sentMonitorID != monitorID || sentKind != model.NotificationKindDown {
+		t.Fatalf("preserved structured notification = monitor_id %d kind %q", sentMonitorID, sentKind)
 	}
 }

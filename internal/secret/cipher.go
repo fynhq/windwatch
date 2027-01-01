@@ -12,15 +12,20 @@ import (
 	"strings"
 )
 
-const cipherPrefix = "v1:"
-const purposeCipherPrefix = "v2:"
+const (
+	legacyCipherPrefix  = "v1:"
+	purposeCipherPrefix = "v2:"
+	storageCipherPrefix = "v3:"
+)
 
 type Cipher struct {
 	aead cipher.AEAD
 }
 
 func IsCiphertext(value string) bool {
-	return strings.HasPrefix(value, cipherPrefix) || strings.HasPrefix(value, purposeCipherPrefix)
+	return strings.HasPrefix(value, legacyCipherPrefix) ||
+		strings.HasPrefix(value, purposeCipherPrefix) ||
+		strings.HasPrefix(value, storageCipherPrefix)
 }
 
 func LoadOrCreateKeyWithStatus(path string) ([]byte, bool, error) {
@@ -118,21 +123,21 @@ func NewCipher(key []byte) (*Cipher, error) {
 	return &Cipher{aead: aead}, nil
 }
 
-func (c *Cipher) Encrypt(plaintext string) (string, error) {
+func (c *Cipher) seal(prefix string, associatedData []byte, plaintext string) (string, error) {
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", fmt.Errorf("generate encryption nonce: %w", err)
 	}
-	ciphertext := c.aead.Seal(nil, nonce, []byte(plaintext), nil)
+	ciphertext := c.aead.Seal(nil, nonce, []byte(plaintext), associatedData)
 	payload := append(nonce, ciphertext...)
-	return cipherPrefix + base64.RawStdEncoding.EncodeToString(payload), nil
+	return prefix + base64.RawStdEncoding.EncodeToString(payload), nil
 }
 
-func (c *Cipher) Decrypt(encoded string) (string, error) {
-	if !strings.HasPrefix(encoded, cipherPrefix) {
+func (c *Cipher) open(prefix string, associatedData []byte, encoded string) (string, error) {
+	if !strings.HasPrefix(encoded, prefix) {
 		return "", errors.New("unsupported encrypted value")
 	}
-	payload, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(encoded, cipherPrefix))
+	payload, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(encoded, prefix))
 	if err != nil {
 		return "", fmt.Errorf("decode encrypted value: %w", err)
 	}
@@ -140,38 +145,25 @@ func (c *Cipher) Decrypt(encoded string) (string, error) {
 	if len(payload) < nonceSize {
 		return "", errors.New("encrypted value is truncated")
 	}
-	plaintext, err := c.aead.Open(nil, payload[:nonceSize], payload[nonceSize:], nil)
+	plaintext, err := c.aead.Open(nil, payload[:nonceSize], payload[nonceSize:], associatedData)
 	if err != nil {
 		return "", fmt.Errorf("decrypt value: %w", err)
 	}
 	return string(plaintext), nil
+}
+
+func (c *Cipher) EncryptLegacyV1(plaintext string) (string, error) {
+	return c.seal(legacyCipherPrefix, nil, plaintext)
+}
+
+func (c *Cipher) DecryptLegacyV1(encoded string) (string, error) {
+	return c.open(legacyCipherPrefix, nil, encoded)
 }
 
 func (c *Cipher) EncryptWithPurpose(purpose, plaintext string) (string, error) {
-	nonce := make([]byte, c.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", fmt.Errorf("generate encryption nonce: %w", err)
-	}
-	ciphertext := c.aead.Seal(nil, nonce, []byte(plaintext), []byte(purpose))
-	payload := append(nonce, ciphertext...)
-	return purposeCipherPrefix + base64.RawStdEncoding.EncodeToString(payload), nil
+	return c.seal(purposeCipherPrefix, []byte(purpose), plaintext)
 }
 
 func (c *Cipher) DecryptWithPurpose(purpose, encoded string) (string, error) {
-	if !strings.HasPrefix(encoded, purposeCipherPrefix) {
-		return "", errors.New("unsupported encrypted value")
-	}
-	payload, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(encoded, purposeCipherPrefix))
-	if err != nil {
-		return "", fmt.Errorf("decode encrypted value: %w", err)
-	}
-	nonceSize := c.aead.NonceSize()
-	if len(payload) < nonceSize {
-		return "", errors.New("encrypted value is truncated")
-	}
-	plaintext, err := c.aead.Open(nil, payload[:nonceSize], payload[nonceSize:], []byte(purpose))
-	if err != nil {
-		return "", fmt.Errorf("decrypt value: %w", err)
-	}
-	return string(plaintext), nil
+	return c.open(purposeCipherPrefix, []byte(purpose), encoded)
 }

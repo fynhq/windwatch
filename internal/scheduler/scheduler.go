@@ -13,7 +13,6 @@ import (
 	"github.com/fynhq/windwatch/internal/checker"
 	"github.com/fynhq/windwatch/internal/model"
 	outboundproxy "github.com/fynhq/windwatch/internal/proxy"
-	"github.com/fynhq/windwatch/internal/secret"
 	"github.com/fynhq/windwatch/internal/store"
 )
 
@@ -62,7 +61,6 @@ type runnerHandle struct {
 type Scheduler struct {
 	store    *store.Store
 	registry *checker.Registry
-	cipher   *secret.Cipher
 	notifier NotificationSink
 	log      *slog.Logger
 
@@ -91,14 +89,13 @@ type Scheduler struct {
 	workersOnce sync.Once
 }
 
-func NewWithDependencies(st *store.Store, registry *checker.Registry, cipher *secret.Cipher, notifier NotificationSink, logger *slog.Logger) *Scheduler {
+func NewWithDependencies(st *store.Store, registry *checker.Registry, notifier NotificationSink, logger *slog.Logger) *Scheduler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Scheduler{
 		store:    st,
 		registry: registry,
-		cipher:   cipher,
 		notifier: notifier,
 		log:      logger,
 		now:      time.Now,
@@ -591,15 +588,11 @@ func (s *Scheduler) sendOutcome(job outcome) {
 }
 
 func (s *Scheduler) resolveProxy(ctx context.Context, proxyID int64) (*outboundproxy.Config, error) {
-	stored, err := s.store.ProxyByID(ctx, proxyID)
+	stored, password, err := s.store.ProxyConnection(ctx, proxyID)
 	if err != nil {
 		return nil, fmt.Errorf("load proxy %d: %w", proxyID, err)
 	}
-	var decrypt func(string) (string, error)
-	if s.cipher != nil {
-		decrypt = s.cipher.Decrypt
-	}
-	config, err := outboundproxy.FromStored(stored, decrypt)
+	config, err := outboundproxy.FromStored(stored, password)
 	if err != nil {
 		return nil, fmt.Errorf("load proxy %d: %w", proxyID, err)
 	}

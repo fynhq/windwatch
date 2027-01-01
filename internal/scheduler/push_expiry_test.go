@@ -10,8 +10,11 @@ import (
 
 	"github.com/fynhq/windwatch/internal/checker"
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 	"github.com/fynhq/windwatch/internal/store"
 )
+
+const pushExpiryToken = "push-expiry-token"
 
 func newPushExpiryFixture(t *testing.T, now time.Time, failThreshold, recoverThreshold int) (*Scheduler, *store.Store, int64) {
 	t.Helper()
@@ -23,15 +26,25 @@ func newPushExpiryFixture(t *testing.T, now time.Time, failThreshold, recoverThr
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	cipher := testSchedulerCipher(t)
+	st.SetCipher(cipher)
 	id, err := st.CreateMonitorWithPushToken(t.Context(), model.Monitor{
 		Name: "Push expiry", Type: model.MonitorTypePush,
 		Interval: time.Minute, Timeout: 5 * time.Second,
 		FailThreshold: failThreshold, RecoverThreshold: recoverThreshold, Enabled: true,
-	}, now, "hash", "enc")
+	}, pushExpiryToken, now)
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	token, err := st.PushTokenByHash(t.Context(), secret.HashToken(pushExpiryToken))
+	if err != nil || token.MonitorID != id {
+		t.Fatalf("PushTokenByHash=%+v err=%v", token, err)
+	}
+	plain, err := st.PushTokenPlaintext(t.Context(), id)
+	if err != nil || plain != pushExpiryToken {
+		t.Fatalf("PushTokenPlaintext=%q err=%v", plain, err)
+	}
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.now = func() time.Time { return now }
 	return s, st, id
 }
@@ -56,7 +69,7 @@ func evaluatePush(t *testing.T, s *Scheduler, st *store.Store, id int64) model.C
 func TestPushHeartbeatExpiryEntersDown(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	s, st, id := newPushExpiryFixture(t, now, 2, 1)
-	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-10*time.Minute)); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), secret.HashToken(pushExpiryToken), now.Add(-10*time.Minute)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 
@@ -89,7 +102,7 @@ func TestPushHeartbeatExpiryEntersDown(t *testing.T) {
 func TestPushHeartbeatBoundaryStaysUp(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	s, st, id := newPushExpiryFixture(t, now, 1, 1)
-	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-(time.Minute + 5*time.Second))); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), secret.HashToken(pushExpiryToken), now.Add(-(time.Minute + 5*time.Second))); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	result := evaluatePush(t, s, st, id)
@@ -124,7 +137,7 @@ func TestPushWithoutHeartbeatStaysPending(t *testing.T) {
 func TestPushRecoversAfterFreshHeartbeat(t *testing.T) {
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	s, st, id := newPushExpiryFixture(t, now, 1, 1)
-	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now.Add(-10*time.Minute)); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), secret.HashToken(pushExpiryToken), now.Add(-10*time.Minute)); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	evaluatePush(t, s, st, id)
@@ -132,7 +145,7 @@ func TestPushRecoversAfterFreshHeartbeat(t *testing.T) {
 	if err != nil || current.State.Status != model.StatusDown {
 		t.Fatalf("state=%+v err=%v", current.State, err)
 	}
-	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), secret.HashToken(pushExpiryToken), now); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
 	s.now = func() time.Time { return now.Add(time.Minute) }

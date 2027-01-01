@@ -31,19 +31,19 @@ func TestCipherRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	encoded, err := cipher.Encrypt("socks5-password")
+	encoded, err := cipher.EncryptLegacyV1("socks5-password")
 	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
+		t.Fatalf("EncryptLegacyV1: %v", err)
 	}
 	if encoded == "socks5-password" {
 		t.Fatal("value was not encrypted")
 	}
-	plaintext, err := cipher.Decrypt(encoded)
+	plaintext, err := cipher.DecryptLegacyV1(encoded)
 	if err != nil {
-		t.Fatalf("Decrypt: %v", err)
+		t.Fatalf("DecryptLegacyV1: %v", err)
 	}
 	if plaintext != "socks5-password" {
-		t.Fatalf("Decrypt = %q", plaintext)
+		t.Fatalf("DecryptLegacyV1 = %q", plaintext)
 	}
 
 	otherKey, _, err := LoadOrCreateKeyWithStatus(filepath.Join(t.TempDir(), "secret.key"))
@@ -54,7 +54,7 @@ func TestCipherRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second NewCipher: %v", err)
 	}
-	if _, err := otherCipher.Decrypt(encoded); err == nil {
+	if _, err := otherCipher.DecryptLegacyV1(encoded); err == nil {
 		t.Fatal("expected decryption with a different key to fail")
 	}
 }

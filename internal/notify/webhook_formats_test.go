@@ -18,7 +18,7 @@ import (
 	"github.com/fynhq/windwatch/internal/store"
 )
 
-func createFormatChannel(t *testing.T, service *Service, st *store.Store, name string, format model.WebhookFormat, webhookURL, plainSecret string) model.NotificationChannel {
+func createFormatChannel(t *testing.T, st *store.Store, name string, format model.WebhookFormat, webhookURL, plainSecret string) model.NotificationChannel {
 	t.Helper()
 	channel := model.NotificationChannel{
 		Name:          name,
@@ -27,19 +27,15 @@ func createFormatChannel(t *testing.T, service *Service, st *store.Store, name s
 		WebhookURL:    webhookURL,
 		WebhookFormat: format,
 	}
-	if plainSecret != "" {
-		encrypted, err := service.cipher.Encrypt(plainSecret)
-		if err != nil {
-			t.Fatalf("encrypt channel secret: %v", err)
-		}
-		channel.SecretEnc = encrypted
-	}
-	id, err := st.CreateNotificationChannel(t.Context(), channel, time.Now().UTC())
+	id, err := st.CreateNotificationChannel(t.Context(), channel, plainSecret, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
-	channel.ID = id
-	return channel
+	created, err := st.NotificationChannelByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("NotificationChannelByID: %v", err)
+	}
+	return created
 }
 
 func TestWebhookPlatformSendAndSignature(t *testing.T) {
@@ -70,9 +66,9 @@ func TestWebhookPlatformSendAndSignature(t *testing.T) {
 	defer server.Close()
 
 	channels := []model.NotificationChannel{
-		createFormatChannel(t, service, st, "DingTalk hook", model.WebhookFormatDingTalk, server.URL+"/dingtalk?access_token=token-value", "ding-secret"),
-		createFormatChannel(t, service, st, "WeCom hook", model.WebhookFormatWeCom, server.URL+"/wecom?key=wecom-key", "unused-secret"),
-		createFormatChannel(t, service, st, "Feishu hook", model.WebhookFormatFeishu, server.URL+"/feishu", "feishu-secret"),
+		createFormatChannel(t, st, "DingTalk hook", model.WebhookFormatDingTalk, server.URL+"/dingtalk?access_token=token-value", "ding-secret"),
+		createFormatChannel(t, st, "WeCom hook", model.WebhookFormatWeCom, server.URL+"/wecom?key=wecom-key", "unused-secret"),
+		createFormatChannel(t, st, "Feishu hook", model.WebhookFormatFeishu, server.URL+"/feishu", "feishu-secret"),
 	}
 	notification := model.Notification{
 		Kind: model.EventUp, Status: model.StatusUp, MonitorID: 1, MonitorName: "Example",
@@ -163,7 +159,7 @@ func TestWebhookPlatformRejectsErrorResponses(t *testing.T) {
 				_, _ = w.Write([]byte(test.response))
 			}))
 			defer server.Close()
-			channel := createFormatChannel(t, service, st, "Hook", test.format, server.URL, "")
+			channel := createFormatChannel(t, st, "Hook", test.format, server.URL, "")
 			body, err := service.webhookBody(channel, model.Notification{
 				Kind: model.EventDown, Status: model.StatusDown, MonitorID: 1,
 				OccurredAt: time.Now().UTC(),

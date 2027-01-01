@@ -138,6 +138,19 @@ func TestMonitorValidateTCP(t *testing.T) {
 	if err := monitor.Validate(); !errors.Is(err, ErrTCPHost) {
 		t.Fatalf("control-character host error = %v, want ErrTCPHost", err)
 	}
+	for _, host := range []string{"[]", "[", "]", "[[::1]]", "[::1]x"} {
+		monitor.TCP.Host = host
+		if err := monitor.Validate(); !errors.Is(err, ErrTCPHost) {
+			t.Fatalf("malformed bracketed host %q error = %v, want ErrTCPHost", host, err)
+		}
+	}
+	monitor.TCP.Host = "[::1]"
+	if err := monitor.Validate(); err != nil {
+		t.Fatalf("bracketed IPv6 host: %v", err)
+	}
+	if got := monitor.TCP.NormalizedHost(); got != "::1" {
+		t.Fatalf("NormalizedHost() = %q, want ::1", got)
+	}
 }
 
 func TestConfigJSONRoundTrip(t *testing.T) {

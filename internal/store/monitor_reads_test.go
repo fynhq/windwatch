@@ -11,13 +11,14 @@ import (
 
 func TestMonitorReadsLoadChannelsOnlyWhenRequested(t *testing.T) {
 	st := newStoreTest(t)
+	setTestCipher(t, st)
 	now := time.Now().UTC()
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name:       "Ops hook",
 		Type:       model.NotificationChannelWebhook,
 		Enabled:    true,
 		WebhookURL: "https://example.com/hook",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -62,13 +63,14 @@ func TestMonitorReadsLoadChannelsOnlyWhenRequested(t *testing.T) {
 
 func TestDeleteMonitorDropsPendingNotificationsAndOutbox(t *testing.T) {
 	st := newStoreTest(t)
+	setTestCipher(t, st)
 	now := time.Now().UTC()
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name:       "Ops hook",
 		Type:       model.NotificationChannelWebhook,
 		Enabled:    true,
 		WebhookURL: "https://example.com/hook",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -91,14 +93,22 @@ func TestDeleteMonitorDropsPendingNotificationsAndOutbox(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	key := fmt.Sprintf("down:%d:%d", id, now.UnixMilli())
-	keys := []string{
-		key,
-		fmt.Sprintf("warn_cert:%d:fp:14:%d", id, now.UnixMilli()),
-		fmt.Sprintf("remind_warning:%d:cert:fp:14:%d:1", id, now.UnixMilli()),
+	pendingClaims := []struct {
+		key  string
+		kind string
+	}{
+		{key, model.NotificationKindDown},
+		{fmt.Sprintf("warn_cert:%d:fp:14:%d", id, now.UnixMilli()), model.NotificationKindWarnCert},
+		{fmt.Sprintf("remind_warning:%d:cert:fp:14:%d:1", id, now.UnixMilli()), model.NotificationKindRemindWarning},
 	}
-	for _, pendingKey := range keys {
-		if _, _, err := st.ClaimNotificationID(t.Context(), pendingKey, string(channel.Type), channel.ID, channel.Name, channel.WebhookRetryTarget(), "payload", "Example", now); err != nil {
-			t.Fatalf("ClaimNotificationID(%q): %v", pendingKey, err)
+	for _, pending := range pendingClaims {
+		claimed, _, err := st.ClaimNotificationID(t.Context(), NotificationClaim{
+			DedupeKey: pending.key, Kind: pending.kind, MonitorID: id,
+			Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: "Example", Target: channel.WebhookRetryTarget(), Payload: "payload",
+		}, now)
+		if err != nil || !claimed {
+			t.Fatalf("ClaimNotificationID(%q) claimed=%v err=%v", pending.key, claimed, err)
 		}
 	}
 	notification := model.Notification{

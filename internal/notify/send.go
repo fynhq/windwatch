@@ -18,37 +18,32 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/store"
 )
 
-func (s *Service) sendTelegramNotification(ctx context.Context, channel model.NotificationChannel, text, dedupeKey, monitorName string, deliverNow bool) error {
+func (s *Service) stageTelegram(ctx context.Context, channel model.NotificationChannel, text string, notification model.Notification) error {
 	chatIDs := channel.ChatIDs()
 	if len(chatIDs) == 0 {
 		return errors.New("telegram chat id is not configured")
 	}
-	if dedupeKey == "" {
-		token, err := s.channelSecret(channel)
-		if err != nil {
-			return err
-		}
-		return s.sendTelegramText(ctx, channel, token, text)
-	}
-
-	token := ""
-	tokenResolved := false
-	var tokenErr error
 	for _, chatID := range chatIDs {
 		now := time.Now().UTC()
-		claimed, id, err := s.store.ClaimNotificationID(ctx, dedupeKey, string(channel.Type), channel.ID, channel.Name, chatID, text, monitorName, now)
+		claimed, id, err := s.store.ClaimNotificationID(ctx, store.NotificationClaim{
+			DedupeKey: notification.Key, Kind: string(notification.Kind), MonitorID: notification.MonitorID,
+			Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: notification.MonitorName, Target: chatID, Payload: text,
+		}, now)
 		if err != nil {
 			return err
 		}
 		if !claimed {
-			s.log.Info("notification skipped as duplicate", "channel", channel.Type, "channel_id", channel.ID, "target", chatID, "dedupe_key", dedupeKey)
+			s.log.Info("notification skipped as duplicate", "channel", channel.Type, "channel_id", channel.ID, "target", chatID, "dedupe_key", notification.Key)
 			continue
 		}
 		entry := model.NotificationLog{
-			ID: id, DedupeKey: dedupeKey, Channel: string(channel.Type), ChannelID: channel.ID,
-			ChannelName: channel.Name, MonitorName: monitorName, Target: chatID, CreatedAt: now,
+			ID: id, DedupeKey: notification.Key, Kind: string(notification.Kind), MonitorID: notification.MonitorID,
+			Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: notification.MonitorName, Target: chatID, CreatedAt: now,
 		}
 		deferred, orderErr := s.deferToEarlierState(ctx, entry)
 		if orderErr != nil {
@@ -57,38 +52,9 @@ func (s *Service) sendTelegramNotification(ctx context.Context, channel model.No
 		if deferred {
 			continue
 		}
-		if !deliverNow {
-			if err := s.store.DeferNotification(ctx, dedupeKey, string(channel.Type), channel.ID, chatID, now); err != nil {
-				return err
-			}
-			continue
+		if err := s.store.DeferNotification(ctx, notification.Key, string(channel.Type), channel.ID, chatID, now); err != nil {
+			return err
 		}
-		if !tokenResolved {
-			token, tokenErr = s.channelSecret(channel)
-			tokenResolved = true
-		}
-		if tokenErr != nil {
-			s.recordFailure(ctx, entry, permanentError{err: tokenErr})
-			continue
-		}
-		if strings.TrimSpace(token) == "" {
-			s.recordFailure(ctx, entry, permanentError{err: errors.New("telegram token is not configured")})
-			continue
-		}
-		client, cleanup, err := s.httpClient(ctx, channel.ProxyID)
-		if err != nil {
-			s.log.Warn("notification send failed", "channel", channel.Type, "channel_id", channel.ID, "target", chatID, "dedupe_key", dedupeKey, "error", err)
-			s.recordFailure(ctx, entry, err)
-			continue
-		}
-		sendErr := s.postTelegram(ctx, client, token, chatID, text)
-		cleanup()
-		if sendErr != nil {
-			s.log.Warn("notification send failed", "channel", channel.Type, "channel_id", channel.ID, "target", chatID, "dedupe_key", dedupeKey, "error", sendErr)
-			s.recordFailure(ctx, entry, sendErr)
-			continue
-		}
-		s.markSent(ctx, entry)
 	}
 	return nil
 }
@@ -174,23 +140,28 @@ func (s *Service) postTelegram(ctx context.Context, client *http.Client, token, 
 	return nil
 }
 
-func (s *Service) sendWebhook(ctx context.Context, channel model.NotificationChannel, dedupeKey string, body []byte, monitorName string, deliverNow bool) error {
+func (s *Service) stageWebhook(ctx context.Context, channel model.NotificationChannel, body []byte, notification model.Notification) error {
 	if strings.TrimSpace(channel.WebhookURL) == "" {
 		return errors.New("webhook URL is not configured")
 	}
 	target := channel.WebhookRetryTarget()
 	now := time.Now().UTC()
-	claimed, id, err := s.store.ClaimNotificationID(ctx, dedupeKey, string(channel.Type), channel.ID, channel.Name, target, string(body), monitorName, now)
+	claimed, id, err := s.store.ClaimNotificationID(ctx, store.NotificationClaim{
+		DedupeKey: notification.Key, Kind: string(notification.Kind), MonitorID: notification.MonitorID,
+		Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+		MonitorName: notification.MonitorName, Target: target, Payload: string(body),
+	}, now)
 	if err != nil {
 		return err
 	}
 	if !claimed {
-		s.log.Info("notification skipped as duplicate", "channel", channel.Type, "channel_id", channel.ID, "target", target, "dedupe_key", dedupeKey)
+		s.log.Info("notification skipped as duplicate", "channel", channel.Type, "channel_id", channel.ID, "target", target, "dedupe_key", notification.Key)
 		return nil
 	}
 	entry := model.NotificationLog{
-		ID: id, DedupeKey: dedupeKey, Channel: string(channel.Type), ChannelID: channel.ID,
-		ChannelName: channel.Name, MonitorName: monitorName, Target: target, CreatedAt: now,
+		ID: id, DedupeKey: notification.Key, Kind: string(notification.Kind), MonitorID: notification.MonitorID,
+		Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+		MonitorName: notification.MonitorName, Target: target, CreatedAt: now,
 	}
 	deferred, orderErr := s.deferToEarlierState(ctx, entry)
 	if orderErr != nil {
@@ -199,17 +170,7 @@ func (s *Service) sendWebhook(ctx context.Context, channel model.NotificationCha
 	if deferred {
 		return nil
 	}
-	if !deliverNow {
-		return s.store.DeferNotification(ctx, dedupeKey, string(channel.Type), channel.ID, target, now)
-	}
-	sendErr := s.sendWebhookBody(ctx, channel, body)
-	if sendErr != nil {
-		s.log.Warn("notification send failed", "channel", channel.Type, "channel_id", channel.ID, "target", target, "dedupe_key", dedupeKey, "error", sendErr)
-		s.recordFailure(ctx, entry, sendErr)
-		return nil
-	}
-	s.markSent(ctx, entry)
-	return nil
+	return s.store.DeferNotification(ctx, notification.Key, string(channel.Type), channel.ID, target, now)
 }
 
 func (s *Service) sendWebhookBody(ctx context.Context, channel model.NotificationChannel, body []byte) error {

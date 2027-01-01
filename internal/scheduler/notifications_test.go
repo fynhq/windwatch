@@ -59,16 +59,22 @@ func newNotificationTestScheduler(t *testing.T) (*Scheduler, *store.Store, *fake
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	cipher := testSchedulerCipher(t)
+	st.SetCipher(cipher)
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "Test webhook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
-	}, time.Now().UTC())
+	}, "", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
+	channel, err := st.NotificationChannelByID(t.Context(), channelID)
+	if err != nil || channel.WebhookURL != "https://example.com/hook" {
+		t.Fatalf("NotificationChannelByID=%+v err=%v", channel, err)
+	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	sink := &fakeNotificationSink{store: st}
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, sink, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), sink, logger)
 	return s, st, sink, channelID
 }
 
@@ -84,7 +90,7 @@ func TestApplyDoesNotPersistStateChangeWhenChannelLookupFails(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	sink := &fakeNotificationSink{store: st}
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, sink, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), sink, logger)
 	now := time.Now().UTC().Truncate(time.Second)
 	monitor := schedulerTestMonitor("https://example.com")
 	monitor.Enabled = true
@@ -357,8 +363,12 @@ func TestDisabledChannelsDoNotConsumeReminders(t *testing.T) {
 		t.Fatalf("NotificationChannelByID: %v", err)
 	}
 	channel.Enabled = false
-	if err := st.UpdateNotificationChannel(t.Context(), channel, now); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), channel, nil, now); err != nil {
 		t.Fatalf("disable channel: %v", err)
+	}
+	reloaded, err := st.NotificationChannelByID(t.Context(), channelID)
+	if err != nil || reloaded.Enabled || reloaded.WebhookURL != "https://example.com/hook" {
+		t.Fatalf("reloaded disabled channel=%+v err=%v", reloaded, err)
 	}
 	s.apply(t.Context(), outcome{
 		monitorID: id,
@@ -370,7 +380,7 @@ func TestDisabledChannelsDoNotConsumeReminders(t *testing.T) {
 	}
 
 	channel.Enabled = true
-	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(time.Minute)); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), channel, nil, now.Add(time.Minute)); err != nil {
 		t.Fatalf("enable channel: %v", err)
 	}
 	s.apply(t.Context(), outcome{

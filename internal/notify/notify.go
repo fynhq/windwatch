@@ -16,7 +16,6 @@ import (
 	"github.com/fynhq/windwatch/internal/i18n"
 	"github.com/fynhq/windwatch/internal/model"
 	outboundproxy "github.com/fynhq/windwatch/internal/proxy"
-	"github.com/fynhq/windwatch/internal/secret"
 	"github.com/fynhq/windwatch/internal/store"
 )
 
@@ -26,7 +25,6 @@ const (
 
 type Service struct {
 	store           *store.Store
-	cipher          *secret.Cipher
 	catalogs        *i18n.Catalogs
 	log             *slog.Logger
 	wake            chan struct{}
@@ -43,13 +41,12 @@ type Service struct {
 	retryBatchSize   int
 }
 
-func New(st *store.Store, cipher *secret.Cipher, catalogs *i18n.Catalogs, logger *slog.Logger) *Service {
+func New(st *store.Store, catalogs *i18n.Catalogs, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Service{
 		store:            st,
-		cipher:           cipher,
 		catalogs:         catalogs,
 		log:              logger,
 		wake:             make(chan struct{}, 1),
@@ -136,7 +133,7 @@ func (s *Service) wakeDelivery() {
 	}
 }
 
-func (s *Service) dispatch(ctx context.Context, notification model.Notification, expandOnly bool) error {
+func (s *Service) expandNotification(ctx context.Context, notification model.Notification) error {
 	config, err := LoadConfig(ctx, s.store)
 	if err != nil {
 		s.log.Error("load notification settings", "error", err)
@@ -163,7 +160,7 @@ func (s *Service) dispatch(ctx context.Context, notification model.Notification,
 		if !channel.Enabled {
 			continue
 		}
-		if err := s.sendChannel(ctx, config, channel, notification, !expandOnly); err != nil {
+		if err := s.stageChannel(ctx, config, channel, notification); err != nil {
 			s.log.Warn("send notification", "channel_id", channel.ID, "monitor_id", notification.MonitorID, "kind", notification.Kind, "error", err)
 			if channelErr == nil {
 				channelErr = err
@@ -203,28 +200,25 @@ func (s *Service) Test(ctx context.Context, channelID int64) error {
 	}
 }
 
-func (s *Service) sendChannel(ctx context.Context, config Config, channel model.NotificationChannel, notification model.Notification, deliverNow bool) error {
+func (s *Service) stageChannel(ctx context.Context, config Config, channel model.NotificationChannel, notification model.Notification) error {
 	language := channel.ResolvedLanguage()
 	switch channel.Type {
 	case model.NotificationChannelTelegram:
 		text := s.render(language, notification, config.Timezone)
-		return s.sendTelegramNotification(ctx, channel, text, notification.Key, notification.MonitorName, deliverNow)
+		return s.stageTelegram(ctx, channel, text, notification)
 	case model.NotificationChannelWebhook:
 		body, err := s.webhookBody(channel, notification, s.render(language, notification, config.Timezone))
 		if err != nil {
 			return err
 		}
-		return s.sendWebhook(ctx, channel, notification.Key, body, notification.MonitorName, deliverNow)
+		return s.stageWebhook(ctx, channel, body, notification)
 	default:
 		return fmt.Errorf("unknown notification channel type %q", channel.Type)
 	}
 }
 
 func (s *Service) channelSecret(channel model.NotificationChannel) (string, error) {
-	if channel.SecretEnc == "" {
-		return "", nil
-	}
-	value, err := s.cipher.Decrypt(channel.SecretEnc)
+	value, err := s.store.NotificationChannelSecret(channel)
 	if err != nil {
 		return "", fmt.Errorf("decrypt notification channel secret: %w", err)
 	}
@@ -311,18 +305,14 @@ func (s *Service) httpClient(ctx context.Context, proxyID *int64) (*http.Client,
 }
 
 func (s *Service) resolveProxy(ctx context.Context, proxyID int64) (*outboundproxy.Config, error) {
-	stored, err := s.store.ProxyByID(ctx, proxyID)
+	stored, password, err := s.store.ProxyConnection(ctx, proxyID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, permanentError{err: fmt.Errorf("notification proxy no longer exists: %w", err)}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load notification proxy: %w", err)
 	}
-	var decrypt func(string) (string, error)
-	if s.cipher != nil {
-		decrypt = s.cipher.Decrypt
-	}
-	config, err := outboundproxy.FromStored(stored, decrypt)
+	config, err := outboundproxy.FromStored(stored, password)
 	if err != nil {
 		return nil, permanentError{err: fmt.Errorf("notification proxy configuration: %w", err)}
 	}

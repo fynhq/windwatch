@@ -33,7 +33,7 @@ func TestProxyLookupCancellationIsNotRecorded(t *testing.T) {
 	now := time.Now().UTC()
 	proxyID, err := st.CreateProxy(t.Context(), model.Proxy{
 		Name: "Cancel proxy", Type: model.ProxyHTTP, Address: "127.0.0.1:7890",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestProxyLookupCancellationIsNotRecorded(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, logger)
 	started := make(chan struct{})
 	s.loadProxy = func(ctx context.Context, _ int64) (*outboundproxy.Config, error) {
 		close(started)
@@ -119,7 +119,7 @@ func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 	channelID, err := st.CreateNotificationChannel(t.Context(), model.NotificationChannel{
 		Name: "hook", Type: model.NotificationChannelWebhook, Language: "en", Enabled: true,
 		WebhookURL: receiver.URL, WebhookFormat: model.WebhookFormatGeneric,
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -139,8 +139,8 @@ func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 		t.Fatalf("i18n.Load: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	notifier := notify.New(st, cipher, catalogs, logger)
-	s := NewWithDependencies(st, checker.NewRegistry(), cipher, notifier, logger)
+	notifier := notify.New(st, catalogs, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), notifier, logger)
 
 	schedulerCtx, cancelScheduler := context.WithCancel(context.Background())
 	notifyCtx, cancelNotify := context.WithCancel(context.Background())
@@ -170,6 +170,14 @@ func TestNotifierDispatchesOutboxWrittenAfterSchedulerStop(t *testing.T) {
 
 	cancelScheduler()
 	s.Wait()
+
+	logs, err := st.RecentNotifications(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("RecentNotifications: %v", err)
+	}
+	if len(logs) != 1 || logs[0].Kind != string(model.EventDown) || logs[0].MonitorID != id {
+		t.Fatalf("notification log = %+v, want one down entry for monitor %d", logs, id)
+	}
 
 	second := model.Notification{
 		Key: "down:drain-second", Kind: model.EventDown, MonitorID: id, MonitorName: "drain",

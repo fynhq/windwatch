@@ -186,8 +186,19 @@ func (s *Service) expired(entry model.NotificationLog, now time.Time) bool {
 }
 
 func (s *Service) blockedByEarlierState(ctx context.Context, entry model.NotificationLog) (bool, error) {
-	monitorID, ok := model.StateNotificationMonitorID(entry.DedupeKey)
-	if !ok || entry.ID <= 0 {
+	monitorID := entry.MonitorID
+	if entry.Kind != "" {
+		if !model.IsStateNotificationKind(entry.Kind) {
+			return false, nil
+		}
+	} else {
+		var ok bool
+		monitorID, ok = model.StateNotificationMonitorID(entry.DedupeKey)
+		if !ok {
+			return false, nil
+		}
+	}
+	if monitorID <= 0 || entry.ID <= 0 {
 		return false, nil
 	}
 	older, err := s.store.HasEarlierPendingStateNotification(ctx, entry.ID, monitorID, entry.ChannelID, entry.Target)
@@ -248,6 +259,9 @@ func (s *Service) attemptEntry(ctx context.Context, entry model.NotificationLog)
 		token, err := s.channelSecret(channel)
 		if err != nil {
 			return permanentError{err: fmt.Errorf("notification channel secret: %w", err)}
+		}
+		if strings.TrimSpace(token) == "" {
+			return permanentError{err: errors.New("telegram token is not configured")}
 		}
 		client, cleanup, err := s.httpClient(ctx, channel.ProxyID)
 		if err != nil {

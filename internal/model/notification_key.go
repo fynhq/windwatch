@@ -38,19 +38,28 @@ func WarningReminderKey(monitorID int64, contextKey string, statusSince time.Tim
 	return fmt.Sprintf("%s:%d:%s:%d:%d", NotificationKindRemindWarning, monitorID, contextKey, statusSince.UnixMilli(), sequence)
 }
 
-func NotificationReason(key string) string {
-	switch {
-	case strings.HasPrefix(key, NotificationKindUp+":"):
+func NotificationReason(kind, key string) string {
+	if kind == "" {
+		kind, _, _ = strings.Cut(key, ":")
+	}
+	switch kind {
+	case NotificationKindUp:
 		return NotificationReasonRecovery
-	case strings.HasPrefix(key, NotificationKindDown+":"),
-		strings.HasPrefix(key, NotificationKindRemindDown+":"):
+	case NotificationKindDown, NotificationKindRemindDown:
 		return NotificationReasonDown
-	case strings.HasPrefix(key, NotificationKindWarnCert+":"),
-		strings.HasPrefix(key, NotificationKindWarnDomain+":"),
-		strings.HasPrefix(key, NotificationKindRemindWarning+":"):
+	case NotificationKindWarnCert, NotificationKindWarnDomain, NotificationKindRemindWarning:
 		return NotificationReasonWarning
 	default:
 		return ""
+	}
+}
+
+func IsStateNotificationKind(kind string) bool {
+	switch kind {
+	case NotificationKindDown, NotificationKindUp, NotificationKindRemindDown:
+		return true
+	default:
+		return false
 	}
 }
 

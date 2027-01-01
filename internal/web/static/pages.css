@@ -243,15 +243,6 @@
   fill: var(--surface-3);
 }
 
-.long-range-chart .latency-line {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-
 .history-head {
   align-items: flex-start;
 }

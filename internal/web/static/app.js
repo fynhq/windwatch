@@ -247,6 +247,7 @@
     }
 
     function activate(id, focus) {
+      tablist.hidden = false;
       for (var i = 0; i < tabs.length; i++) {
         var tab = tabs[i];
         var selected = tab.getAttribute("data-history-tab") === id;
@@ -562,6 +563,10 @@
       if (filter) {
         return { type: "filter", value: filter.getAttribute("data-monitor-filter") };
       }
+      var row = active.closest ? active.closest("[data-monitor-id]") : null;
+      if (row && active === row) {
+        return { type: "row", id: row.getAttribute("data-monitor-id") };
+      }
       return null;
     }
 
@@ -584,6 +589,21 @@
         var button = document.querySelector(selector);
         if (button) {
           button.focus();
+        }
+        return;
+      }
+      if (state.type === "row") {
+        var rows = document.querySelectorAll("[data-monitor-id]");
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].getAttribute("data-monitor-id") === state.id) {
+            rows[i].focus({ preventScroll: true });
+            return;
+          }
+        }
+        var region = liveRegion();
+        if (region) {
+          region.setAttribute("tabindex", "-1");
+          region.focus({ preventScroll: true });
         }
       }
     }

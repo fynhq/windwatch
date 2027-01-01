@@ -99,7 +99,7 @@ func summarizeHourBuckets(translator *i18n.Translator, now time.Time, buckets []
 	}
 	currentHour := now.UTC().Truncate(time.Hour)
 	firstHour := currentHour.Add(-23 * time.Hour)
-	var upHours, warningHours, downHours int
+	var upHours, mixedHours, downHours int
 	for index := 0; index < 24; index++ {
 		bucket, ok := byStart[firstHour.Add(time.Duration(index)*time.Hour).UnixMilli()]
 		if !ok || bucket.Total == 0 {
@@ -108,13 +108,13 @@ func summarizeHourBuckets(translator *i18n.Translator, now time.Time, buckets []
 		switch {
 		case bucket.Down == bucket.Total:
 			downHours++
-		case bucket.Up+bucket.Warning == bucket.Total:
+		case bucket.Up == bucket.Total:
 			upHours++
 		default:
-			warningHours++
+			mixedHours++
 		}
 	}
-	return translator.Tf("monitor.hourlySummary", upHours, warningHours, downHours)
+	return translator.Tf("monitor.hourlySummary", upHours, mixedHours, downHours)
 }
 
 func buildRecentChart(translator *i18n.Translator, checks []model.CheckSummary, limit int, location *time.Location) (historyChart, latencyChart) {

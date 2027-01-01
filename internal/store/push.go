@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fynhq/windwatch/internal/model"
+	"github.com/fynhq/windwatch/internal/secret"
 )
 
 const pushTokenSelect = `
@@ -43,9 +44,25 @@ func (s *Store) PushTokenByMonitorID(ctx context.Context, monitorID int64) (mode
 	return scanPushToken(s.reader().QueryRowContext(ctx, pushTokenSelect+" WHERE monitor_id = ?", monitorID))
 }
 
-func (s *Store) ReplacePushToken(ctx context.Context, monitorID int64, tokenHash, tokenEnc string, now time.Time) error {
-	if tokenHash == "" || tokenEnc == "" {
+func (s *Store) PushTokenPlaintext(ctx context.Context, monitorID int64) (string, error) {
+	token, err := s.PushTokenByMonitorID(ctx, monitorID)
+	if err != nil {
+		return "", err
+	}
+	if token.TokenEnc == "" {
+		return "", errors.New("push token is not configured")
+	}
+	return s.openSecret(secret.StoragePushToken, token.MonitorID, token.TokenEnc)
+}
+
+func (s *Store) ReplacePushToken(ctx context.Context, monitorID int64, token string, now time.Time) error {
+	if token == "" {
 		return errors.New("push token must not be empty")
+	}
+	tokenHash := secret.HashToken(token)
+	tokenEnc, err := s.sealSecret(secret.StoragePushToken, monitorID, token)
+	if err != nil {
+		return fmt.Errorf("encrypt push token: %w", err)
 	}
 	now = now.UTC()
 	tx, err := s.db.BeginTx(ctx, nil)

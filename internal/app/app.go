@@ -75,11 +75,11 @@ func New(cfg config.Config, logger *slog.Logger) (*App, error) {
 		return nil, fmt.Errorf("create secret cipher: %w", err)
 	}
 	st.SetCipher(cipher)
-	if err := st.EncryptLegacyWebhookURLs(context.Background()); err != nil {
-		return nil, fmt.Errorf("encrypt legacy webhook URLs: %w", err)
+	if err := prepareSecretStorage(context.Background(), cfg.DataDir, key, st, logger); err != nil {
+		return nil, fmt.Errorf("prepare secret storage: %w", err)
 	}
-	notificationService := notify.New(st, cipher, catalogs, logger)
-	monitorScheduler := scheduler.NewWithDependencies(st, checker.NewRegistry(), cipher, notificationService, logger)
+	notificationService := notify.New(st, catalogs, logger)
+	monitorScheduler := scheduler.NewWithDependencies(st, checker.NewRegistry(), notificationService, logger)
 	webServer, err := web.New(st, catalogs, monitorScheduler, notificationService, cipher, cfg.TrustedProxies, logger, version.Version)
 	if err != nil {
 		return nil, fmt.Errorf("create web server: %w", err)
@@ -103,6 +103,39 @@ func New(cfg config.Config, logger *slog.Logger) (*App, error) {
 	}
 	closeOnError = false
 	return application, nil
+}
+
+func prepareSecretStorage(ctx context.Context, dataDir string, key []byte, st *store.Store, logger *slog.Logger) error {
+	markerPath := filepath.Join(dataDir, "secret.state")
+	status, err := secret.ReadStorageMarker(markerPath, key)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case secret.StorageMarkerValid:
+		return nil
+	case secret.StorageMarkerMismatch:
+		logger.Warn("secret storage marker does not match the current key; existing encrypted values may require re-entry")
+		return secret.WriteStorageMarker(markerPath, key)
+	}
+	hasV3, err := st.HasV3Secrets(ctx)
+	if err != nil {
+		return err
+	}
+	if hasV3 {
+		return errors.New("secret storage marker is missing for a database containing v3 secrets")
+	}
+	result, err := st.MigrateStoredSecrets(ctx, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	for _, warning := range result.Warnings {
+		logger.Warn("stored secret was not migrated and must be re-entered", "error", warning)
+	}
+	if result.Migrated > 0 {
+		logger.Info("migrated stored secrets to bound envelopes", "count", result.Migrated)
+	}
+	return secret.WriteStorageMarker(markerPath, key)
 }
 
 func (a *App) Run(ctx context.Context) error {

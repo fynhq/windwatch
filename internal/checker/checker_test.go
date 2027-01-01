@@ -354,6 +354,8 @@ func TestBodyContainsKeywordLimitSemantics(t *testing.T) {
 		{name: "exact limit", body: strings.Repeat("x", maxKeywordBodyBytes)},
 		{name: "truncated body", body: strings.Repeat("x", maxKeywordBodyBytes+1), truncated: true},
 		{name: "keyword past limit", body: strings.Repeat("x", maxKeywordBodyBytes+1) + "needle", truncated: true},
+		{name: "keyword ends at limit", body: strings.Repeat("x", maxKeywordBodyBytes-len("needle")) + "needle", found: true},
+		{name: "keyword crosses limit by one byte", body: strings.Repeat("x", maxKeywordBodyBytes-len("needle")+1) + "needle", truncated: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

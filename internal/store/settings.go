@@ -56,14 +56,30 @@ func (s *Store) SetSettings(ctx context.Context, values map[string]string, now t
 
 const notificationClaimLease = 2 * time.Minute
 
-func (s *Store) ClaimNotificationID(ctx context.Context, dedupeKey, channel string, channelID int64, channelName, target, payload, monitorName string, now time.Time) (bool, int64, error) {
+type NotificationClaim struct {
+	DedupeKey   string
+	Kind        string
+	MonitorID   int64
+	Channel     string
+	ChannelID   int64
+	ChannelName string
+	MonitorName string
+	Target      string
+	Payload     string
+}
+
+func (s *Store) ClaimNotificationID(ctx context.Context, claim NotificationClaim, now time.Time) (bool, int64, error) {
 	claimedAt := now.UTC()
 	result, err := s.db.ExecContext(ctx, `
 		INSERT OR IGNORE INTO notify_log (
-			dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, payload,
+			dedupe_key, kind, monitor_id, channel, channel_id, channel_name, monitor_name, target, status, payload,
 			created_at_ms, next_attempt_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
-	`, dedupeKey, channel, channelID, channelName, monitorName, target, payload, claimedAt.UnixMilli(), claimedAt.Add(notificationClaimLease).UnixMilli())
+		)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
+		WHERE ? > 0 AND EXISTS (SELECT 1 FROM monitors WHERE id = ?)
+	`, claim.DedupeKey, claim.Kind, claim.MonitorID, claim.Channel, claim.ChannelID, claim.ChannelName,
+		claim.MonitorName, claim.Target, claim.Payload, claimedAt.UnixMilli(),
+		claimedAt.Add(notificationClaimLease).UnixMilli(), claim.MonitorID, claim.MonitorID)
 	if err != nil {
 		return false, 0, fmt.Errorf("claim notification: %w", err)
 	}
@@ -133,7 +149,7 @@ func (s *Store) DuePendingNotificationsAfter(ctx context.Context, now time.Time,
 		limit = 100
 	}
 	rows, err := s.reader().QueryContext(ctx, `
-		SELECT id, dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
+		SELECT id, dedupe_key, kind, monitor_id, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
 			created_at_ms, sent_at_ms, attempts, next_attempt_at_ms
 		FROM notify_log
 		WHERE status = 'pending' AND id > ?
@@ -156,7 +172,7 @@ func (s *Store) PendingNotifications(ctx context.Context, limit int) ([]model.No
 		limit = 100
 	}
 	rows, err := s.reader().QueryContext(ctx, `
-		SELECT id, dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
+		SELECT id, dedupe_key, kind, monitor_id, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
 			created_at_ms, sent_at_ms, attempts, next_attempt_at_ms
 		FROM notify_log WHERE status = 'pending' ORDER BY created_at_ms ASC, id ASC LIMIT ?
 	`, limit)
@@ -174,16 +190,24 @@ func (s *Store) HasEarlierPendingStateNotification(ctx context.Context, id, moni
 	if id <= 0 || monitorID <= 0 {
 		return false, nil
 	}
-	var count int
+	var exists int
 	patterns := model.StateNotificationLikePatterns(monitorID)
 	if err := s.reader().QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM notify_log
-		WHERE status = 'pending' AND channel_id = ? AND target = ? AND id < ?
-			AND (dedupe_key LIKE ? OR dedupe_key LIKE ? OR dedupe_key LIKE ?)
-	`, channelID, target, id, patterns[0], patterns[1], patterns[2]).Scan(&count); err != nil {
+		SELECT EXISTS (
+			SELECT 1 FROM notify_log
+			WHERE status = 'pending' AND channel_id = ? AND target = ? AND id < ?
+			  AND (
+				(monitor_id = ? AND kind IN ('down', 'up', 'remind_down'))
+				OR (
+					monitor_id = 0 AND
+					(dedupe_key LIKE ? OR dedupe_key LIKE ? OR dedupe_key LIKE ?)
+				)
+			  )
+		)
+	`, channelID, target, id, monitorID, patterns[0], patterns[1], patterns[2]).Scan(&exists); err != nil {
 		return false, fmt.Errorf("check earlier pending state notification: %w", err)
 	}
-	return count > 0, nil
+	return exists != 0, nil
 }
 
 func (s *Store) DeleteNotificationsBefore(ctx context.Context, before time.Time) error {
@@ -200,7 +224,7 @@ func (s *Store) RecentNotifications(ctx context.Context, limit int) ([]model.Not
 		limit = 50
 	}
 	rows, err := s.reader().QueryContext(ctx, `
-		SELECT id, dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
+		SELECT id, dedupe_key, kind, monitor_id, channel, channel_id, channel_name, monitor_name, target, status, error, payload,
 			created_at_ms, sent_at_ms, attempts, next_attempt_at_ms
 		FROM notify_log ORDER BY created_at_ms DESC, id DESC LIMIT ?
 	`, limit)
@@ -226,7 +250,7 @@ func scanNotificationLogs(rows *sql.Rows) ([]model.NotificationLog, error) {
 			nextAt  sql.NullInt64
 		)
 		if err := rows.Scan(
-			&entry.ID, &entry.DedupeKey, &entry.Channel, &entry.ChannelID, &entry.ChannelName, &entry.MonitorName,
+			&entry.ID, &entry.DedupeKey, &entry.Kind, &entry.MonitorID, &entry.Channel, &entry.ChannelID, &entry.ChannelName, &entry.MonitorName,
 			&entry.Target, &entry.Status, &entry.Error, &entry.Payload, &created, &sentAt, &entry.Attempts, &nextAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan notification: %w", err)

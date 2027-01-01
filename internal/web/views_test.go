@@ -319,22 +319,34 @@ func TestBuildPublicHistoryBars(t *testing.T) {
 
 func TestNotificationReasonKey(t *testing.T) {
 	cases := []struct {
+		name      string
+		kind      string
 		dedupeKey string
 		want      string
 	}{
-		{"down:1:1000", "notification.reason.down"},
-		{"remind_down:1:1000:2", "notification.reason.down"},
-		{"up:1:2000", "notification.reason.recovery"},
-		{"warn_cert:1:fp:14", "notification.reason.warning"},
-		{"warn_domain:example.com:3000:30", "notification.reason.warning"},
-		{"remind_warning:1:cert:fp:14:1000:2", "notification.reason.warning"},
-		{"test:1:2026-11-02T00:00:00Z", ""},
-		{"", ""},
-		{"delivery-test", ""},
+		{"structured down", model.NotificationKindDown, "down:1:1000", "notification.reason.down"},
+		{"structured up", model.NotificationKindUp, "up:1:2000", "notification.reason.recovery"},
+		{"structured remind_down", model.NotificationKindRemindDown, "remind_down:1:1000:2", "notification.reason.down"},
+		{"structured warn_cert", model.NotificationKindWarnCert, "warn_cert:1:fp:14", "notification.reason.warning"},
+		{"structured warn_domain", model.NotificationKindWarnDomain, "warn_domain:example.com:3000:30", "notification.reason.warning"},
+		{"structured remind_warning", model.NotificationKindRemindWarning, "remind_warning:1:cert:fp:14:1000:2", "notification.reason.warning"},
+		{"structured up wins over legacy down prefix", model.NotificationKindUp, "down:1:1000", "notification.reason.recovery"},
+		{"structured remind_down wins over legacy up prefix", model.NotificationKindRemindDown, "up:1:2000", "notification.reason.down"},
+		{"structured warn_cert wins over legacy up prefix", model.NotificationKindWarnCert, "up:1:2000", "notification.reason.warning"},
+		{"structured kind without legacy key", model.NotificationKindWarnCert, "", "notification.reason.warning"},
+		{"legacy down fallback", "", "down:1:1000", "notification.reason.down"},
+		{"legacy remind_down fallback", "", "remind_down:1:1000:2", "notification.reason.down"},
+		{"legacy up fallback", "", "up:1:2000", "notification.reason.recovery"},
+		{"legacy warn_cert fallback", "", "warn_cert:1:fp:14", "notification.reason.warning"},
+		{"legacy warn_domain fallback", "", "warn_domain:example.com:3000:30", "notification.reason.warning"},
+		{"legacy remind_warning fallback", "", "remind_warning:1:cert:fp:14:1000:2", "notification.reason.warning"},
+		{"unknown legacy prefix", "", "test:1:2026-11-02T00:00:00Z", ""},
+		{"empty legacy key", "", "", ""},
+		{"delivery test key", "", "delivery-test", ""},
 	}
 	for _, item := range cases {
-		if got := notificationReasonKey(item.dedupeKey); got != item.want {
-			t.Fatalf("notificationReasonKey(%q) = %q, want %q", item.dedupeKey, got, item.want)
+		if got := notificationReasonKey(item.kind, item.dedupeKey); got != item.want {
+			t.Fatalf("%s: notificationReasonKey(%q, %q) = %q, want %q", item.name, item.kind, item.dedupeKey, got, item.want)
 		}
 	}
 }

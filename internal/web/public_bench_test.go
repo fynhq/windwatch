@@ -34,6 +34,7 @@ func benchmarkPublicServer(b *testing.B, monitors int) (*Server, []int64) {
 	if err != nil {
 		b.Fatalf("secret.NewCipher: %v", err)
 	}
+	st.SetCipher(cipher)
 	srv, err := New(st, catalogs, &fakeScheduler{st: st}, &fakeNotifier{}, cipher, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), "test")
 	if err != nil {
 		b.Fatalf("web.New: %v", err)

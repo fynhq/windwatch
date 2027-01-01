@@ -16,6 +16,7 @@ func TestCreateNotificationChannelWithAutoLinkOnlyLinksFirstChannel(t *testing.T
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	setTestCipher(t, st)
 
 	now := time.Now().UTC()
 	monitorID, err := st.CreateMonitor(t.Context(), model.Monitor{
@@ -31,7 +32,7 @@ func TestCreateNotificationChannelWithAutoLinkOnlyLinksFirstChannel(t *testing.T
 	firstID, err := st.CreateNotificationChannelWithAutoLink(t.Context(), model.NotificationChannel{
 		Name: "First", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/first",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannelWithAutoLink first: %v", err)
 	}
@@ -46,7 +47,7 @@ func TestCreateNotificationChannelWithAutoLinkOnlyLinksFirstChannel(t *testing.T
 	secondID, err := st.CreateNotificationChannelWithAutoLink(t.Context(), model.NotificationChannel{
 		Name: "Second", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/second",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannelWithAutoLink second: %v", err)
 	}

@@ -112,15 +112,15 @@ func (s *Server) populateMonitorExtras(r *http.Request, view *monitorDetailView,
 		}
 	}
 	if monitor.Type == model.MonitorTypePush && isAdmin {
-		if token, err := s.store.PushTokenByMonitorID(r.Context(), monitor.ID); err == nil {
-			plaintext, err := s.cipher.Decrypt(token.TokenEnc)
-			if err == nil {
-				view.PushToken = plaintext
-				view.PushURL = s.requestScheme(r) + "://" + s.requestHost(r) + "/api/push/" + plaintext
-				view.PushLastHeartbeat = formatTime(translator, token.LastHeartbeat, location)
-			} else {
-				s.log.Warn("decrypt push token", "monitor_id", monitor.ID, "error", err)
-			}
+		token, err := s.store.PushTokenPlaintext(r.Context(), monitor.ID)
+		if err == nil {
+			view.PushToken = token
+			view.PushURL = s.requestScheme(r) + "://" + s.requestHost(r) + "/api/push/" + token
+		} else if !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("decrypt push token", "monitor_id", monitor.ID, "error", err)
+		}
+		if stored, loadErr := s.store.PushTokenByMonitorID(r.Context(), monitor.ID); loadErr == nil {
+			view.PushLastHeartbeat = formatTime(translator, stored.LastHeartbeat, location)
 		}
 	}
 }

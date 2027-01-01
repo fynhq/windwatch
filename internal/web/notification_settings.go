@@ -73,8 +73,8 @@ var notificationStatusKeys = map[string]string{
 	"failed":  "notification.status.failed",
 }
 
-func notificationReasonKey(dedupeKey string) string {
-	switch model.NotificationReason(dedupeKey) {
+func notificationReasonKey(kind, dedupeKey string) string {
+	switch model.NotificationReason(kind, dedupeKey) {
 	case model.NotificationReasonRecovery:
 		return "notification.reason.recovery"
 	case model.NotificationReasonDown:
@@ -152,7 +152,7 @@ func (s *Server) loadLogSettingsPage(r *http.Request, auth model.AuthInfo) (logS
 			status = base.I18n.T(key)
 		}
 		reason := ""
-		if key := notificationReasonKey(entry.DedupeKey); key != "" {
+		if key := notificationReasonKey(entry.Kind, entry.DedupeKey); key != "" {
 			reason = base.I18n.T(key)
 		}
 		payload := entry.Payload
@@ -243,12 +243,16 @@ func (s *Server) handleNotificationChannelCreate(w http.ResponseWriter, r *http.
 		return
 	}
 	values := parseNotificationChannelForm(r)
-	channel, err := s.notificationChannelFromValues(r, values, nil)
+	channel, secretValue, err := s.notificationChannelFromValues(r, values, nil)
 	if err != nil {
-		s.renderChannelSettingsError(w, r, auth, values, 0, formErrorKey(err))
+		s.renderChannelFormFailure(w, r, auth, values, 0, err, "create notification channel")
 		return
 	}
-	if _, err := s.store.CreateNotificationChannelWithAutoLink(r.Context(), channel, s.now().UTC()); err != nil {
+	secret := ""
+	if secretValue != nil {
+		secret = *secretValue
+	}
+	if _, err := s.store.CreateNotificationChannelWithAutoLink(r.Context(), channel, secret, s.now().UTC()); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNameTaken) {
 			s.renderChannelSettingsError(w, r, auth, values, 0, "error.notificationChannelNameTaken")
 			return
@@ -279,12 +283,12 @@ func (s *Server) handleNotificationChannelUpdate(w http.ResponseWriter, r *http.
 		return
 	}
 	values := parseNotificationChannelForm(r)
-	channel, err := s.notificationChannelFromValues(r, values, &existing)
+	channel, secretValue, err := s.notificationChannelFromValues(r, values, &existing)
 	if err != nil {
-		s.renderChannelSettingsError(w, r, auth, values, id, formErrorKey(err))
+		s.renderChannelFormFailure(w, r, auth, values, id, err, "update notification channel")
 		return
 	}
-	if err := s.store.UpdateNotificationChannel(r.Context(), channel, s.now().UTC()); err != nil {
+	if err := s.store.UpdateNotificationChannel(r.Context(), channel, secretValue, s.now().UTC()); err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotificationChannelNameTaken):
 			s.renderChannelSettingsError(w, r, auth, values, id, "error.notificationChannelNameTaken")
@@ -316,7 +320,7 @@ func (s *Server) handleNotificationChannelDelete(w http.ResponseWriter, r *http.
 	http.Redirect(w, r, "/settings/notifications?notice=notification_channel_deleted", http.StatusSeeOther)
 }
 
-func (s *Server) notificationChannelFromValues(r *http.Request, values notificationChannelFormValues, existing *model.NotificationChannel) (model.NotificationChannel, error) {
+func (s *Server) notificationChannelFromValues(r *http.Request, values notificationChannelFormValues, existing *model.NotificationChannel) (model.NotificationChannel, *string, error) {
 	channel := model.NotificationChannel{
 		Name:            values.Name,
 		Type:            values.Type,
@@ -329,53 +333,50 @@ func (s *Server) notificationChannelFromValues(r *http.Request, values notificat
 	if existing != nil {
 		channel.ID = existing.ID
 		channel.CreatedAt = existing.CreatedAt
-		if existing.Type == values.Type {
-			if channel.Type == model.NotificationChannelTelegram ||
-				existing.ResolvedWebhookFormat() == channel.ResolvedWebhookFormat() {
-				channel.SecretEnc = existing.SecretEnc
-			}
-			if channel.Type == model.NotificationChannelWebhook && strings.TrimSpace(channel.WebhookURL) == "" {
-				channel.WebhookURL = existing.WebhookURL
-			}
+		channel.SecretEnc = existing.SecretEnc
+		if channel.Type == model.NotificationChannelWebhook && existing.Type == model.NotificationChannelWebhook && strings.TrimSpace(channel.WebhookURL) == "" {
+			channel.WebhookURL = existing.WebhookURL
 		}
 	}
-	if channel.Type == model.NotificationChannelTelegram {
+	var secretValue *string
+	switch channel.Type {
+	case model.NotificationChannelTelegram:
 		if values.TelegramToken != "" {
-			encrypted, err := s.cipher.Encrypt(values.TelegramToken)
-			if err != nil {
-				return model.NotificationChannel{}, err
-			}
-			channel.SecretEnc = encrypted
+			value := values.TelegramToken
+			secretValue = &value
+		} else if existing == nil || existing.Type != model.NotificationChannelTelegram || existing.SecretEnc == "" {
+			return model.NotificationChannel{}, nil, newFormError("error.notificationChannelToken")
 		}
-		if channel.SecretEnc == "" {
-			return model.NotificationChannel{}, newFormError("error.notificationChannelToken")
+	case model.NotificationChannelWebhook:
+		empty := ""
+		if channel.ResolvedWebhookFormat() == model.WebhookFormatWeCom {
+			secretValue = &empty
+		} else if values.WebhookSecret != "" {
+			value := values.WebhookSecret
+			secretValue = &value
+		} else if existing != nil && existing.Type == model.NotificationChannelWebhook && existing.ResolvedWebhookFormat() == channel.ResolvedWebhookFormat() {
+			secretValue = nil
+		} else if existing != nil {
+			secretValue = &empty
 		}
-	} else if channel.ResolvedWebhookFormat() == model.WebhookFormatWeCom {
-		channel.SecretEnc = ""
-	} else if values.WebhookSecret != "" {
-		encrypted, err := s.cipher.Encrypt(values.WebhookSecret)
-		if err != nil {
-			return model.NotificationChannel{}, err
-		}
-		channel.SecretEnc = encrypted
 	}
 	if values.ProxyID != "" {
 		proxyID, err := strconv.ParseInt(values.ProxyID, 10, 64)
 		if err != nil || proxyID <= 0 {
-			return model.NotificationChannel{}, newFormError("error.proxyNotFound")
+			return model.NotificationChannel{}, nil, newFormError("error.proxyNotFound")
 		}
 		if _, err := s.store.ProxyByID(r.Context(), proxyID); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return model.NotificationChannel{}, newFormError("error.proxyNotFound")
+				return model.NotificationChannel{}, nil, newFormError("error.proxyNotFound")
 			}
-			return model.NotificationChannel{}, err
+			return model.NotificationChannel{}, nil, err
 		}
 		channel.ProxyID = &proxyID
 	}
 	if err := channel.Validate(); err != nil {
-		return model.NotificationChannel{}, newFormError(channelValidationKey(err))
+		return model.NotificationChannel{}, nil, newFormError(channelValidationKey(err))
 	}
-	return channel, nil
+	return channel, secretValue, nil
 }
 
 func channelValidationKey(err error) string {
@@ -395,6 +396,15 @@ func channelValidationKey(err error) string {
 	default:
 		return "error.invalidRequest"
 	}
+}
+
+func (s *Server) renderChannelFormFailure(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values notificationChannelFormValues, editingID int64, err error, action string) {
+	if key, ok := formFailureKey(err); ok {
+		s.renderChannelSettingsError(w, r, auth, values, editingID, key)
+		return
+	}
+	s.log.Error(action, "channel_id", editingID, "error", err)
+	s.renderError(w, r, http.StatusInternalServerError, "error.internal")
 }
 
 func (s *Server) renderChannelSettingsError(w http.ResponseWriter, r *http.Request, auth model.AuthInfo, values notificationChannelFormValues, editingID int64, errorKey string) {

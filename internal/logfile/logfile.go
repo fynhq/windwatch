@@ -72,6 +72,13 @@ func (w *Writer) rotate(now time.Time) error {
 		}
 		return fmt.Errorf("open log file: %w", err)
 	}
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		if w.file != nil {
+			return nil
+		}
+		return fmt.Errorf("set log file permissions: %w", err)
+	}
 	if w.file != nil {
 		w.file.Close()
 	}

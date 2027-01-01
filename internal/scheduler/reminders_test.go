@@ -59,7 +59,7 @@ func TestFailureReminderSchedule(t *testing.T) {
 		t.Fatalf("extra reminder notifications = %d, want 3", len(sink.notifications))
 	}
 
-	restarted := NewWithDependencies(st, checker.NewRegistry(), nil, sink, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	restarted := NewWithDependencies(st, checker.NewRegistry(), sink, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	applyFailure(restarted, now.Add(120*time.Minute))
 	if len(sink.notifications) != 3 {
 		t.Fatalf("reminder after restart = %d, want 3", len(sink.notifications))

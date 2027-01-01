@@ -148,12 +148,13 @@ func TestGuardedCheckAndReminderRejectChangedMonitor(t *testing.T) {
 
 func TestSetMonitorEnabledWithResetKeepsUninitializedPushPending(t *testing.T) {
 	st := newStoreTest(t)
+	setTestCipher(t, st)
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	monitorID, err := st.CreateMonitorWithPushToken(t.Context(), model.Monitor{
 		Name: "Push no heartbeat", Type: model.MonitorTypePush,
 		Interval: time.Minute, Timeout: 5 * time.Second,
 		FailThreshold: 1, RecoverThreshold: 1, Enabled: true,
-	}, now, "hash", "enc")
+	}, "push-token", now)
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}

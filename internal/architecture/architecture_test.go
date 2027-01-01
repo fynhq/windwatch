@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -72,6 +73,14 @@ func TestInternalDependencyBoundaries(t *testing.T) {
 		for _, spec := range file.Imports {
 			imported := importPath(spec)
 			switch {
+			case strings.HasPrefix(rel, "cmd/"):
+				if strings.HasPrefix(imported, "github.com/fynhq/windwatch/internal/") {
+					switch strings.TrimPrefix(imported, "github.com/fynhq/windwatch/internal/") {
+					case "app", "config", "logfile", "recovery", "version":
+					default:
+						t.Errorf("%s imports forbidden internal package %s", rel, imported)
+					}
+				}
 			case strings.HasPrefix(rel, "internal/model/"):
 				if strings.Contains(strings.Split(imported, "/")[0], ".") {
 					t.Errorf("%s imports non-standard package %s", rel, imported)
@@ -93,9 +102,32 @@ func TestInternalDependencyBoundaries(t *testing.T) {
 	}
 }
 
+func TestLegacyCipherUseIsConfinedToMigration(t *testing.T) {
+	root := repositoryRoot(t)
+	for _, path := range productionGoFiles(t, root) {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if rel == "internal/store/secrets.go" {
+			continue
+		}
+		file := parseFile(t, path)
+		ast.Inspect(file, func(node ast.Node) bool {
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch selector.Sel.Name {
+			case "EncryptLegacyV1", "DecryptLegacyV1":
+				t.Errorf("%s uses legacy storage cipher outside migration: %s", rel, selector.Sel.Name)
+			}
+			return true
+		})
+	}
+}
+
 func TestSQLIsConfinedToStore(t *testing.T) {
 	root := repositoryRoot(t)
-	sqlPrefixes := []string{"SELECT ", "INSERT INTO ", "UPDATE ", "DELETE FROM ", "CREATE TABLE ", "ALTER TABLE "}
+	sqlPattern := regexp.MustCompile(`(?i)^(select\b[\s\S]*\bfrom\b|with\b[\s\S]*\bas\b\s*\(|insert\s+(or\s+\w+\s+)?into\b|replace\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|create\s+(table|(unique\s+)?index|view|trigger)\b|alter\s+table\b|drop\s+(table|index)\b|pragma\s+\w+)`)
 	for _, path := range productionGoFiles(t, root) {
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
@@ -118,11 +150,8 @@ func TestSQLIsConfinedToStore(t *testing.T) {
 				return true
 			}
 			trimmed := strings.TrimSpace(value)
-			for _, prefix := range sqlPrefixes {
-				if strings.HasPrefix(trimmed, prefix) {
-					t.Errorf("%s contains SQL literal outside internal/store: %q", rel, value)
-					break
-				}
+			if sqlPattern.MatchString(trimmed) {
+				t.Errorf("%s contains SQL literal outside internal/store: %q", rel, value)
 			}
 			return true
 		})

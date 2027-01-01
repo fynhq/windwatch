@@ -42,10 +42,10 @@ func testNotifyService(t *testing.T) (*Service, *store.Store) {
 	if err != nil {
 		t.Fatalf("i18n.Load: %v", err)
 	}
-	return New(st, cipher, catalogs, slog.New(slog.NewTextHandler(io.Discard, nil))), st
+	return New(st, catalogs, slog.New(slog.NewTextHandler(io.Discard, nil))), st
 }
 
-func createTestChannel(t *testing.T, service *Service, st *store.Store, name string, channelType model.NotificationChannelType, chatIDs, webhookURL, plainSecret string, enabled bool) model.NotificationChannel {
+func createTestChannel(t *testing.T, st *store.Store, name string, channelType model.NotificationChannelType, chatIDs, webhookURL, plainSecret string, enabled bool) model.NotificationChannel {
 	t.Helper()
 	channel := model.NotificationChannel{
 		Name:            name,
@@ -54,19 +54,15 @@ func createTestChannel(t *testing.T, service *Service, st *store.Store, name str
 		TelegramChatIDs: chatIDs,
 		WebhookURL:      webhookURL,
 	}
-	if plainSecret != "" {
-		encrypted, err := service.cipher.Encrypt(plainSecret)
-		if err != nil {
-			t.Fatalf("encrypt channel secret: %v", err)
-		}
-		channel.SecretEnc = encrypted
-	}
-	id, err := st.CreateNotificationChannel(t.Context(), channel, time.Now().UTC())
+	id, err := st.CreateNotificationChannel(t.Context(), channel, plainSecret, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
-	channel.ID = id
-	return channel
+	created, err := st.NotificationChannelByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("NotificationChannelByID: %v", err)
+	}
+	return created
 }
 
 func createTestMonitor(t *testing.T, st *store.Store, channelIDs ...int64) int64 {
@@ -82,6 +78,31 @@ func createTestMonitor(t *testing.T, st *store.Store, channelIDs ...int64) int64
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	return id
+}
+
+func claimNotification(t *testing.T, st *store.Store, claim store.NotificationClaim, now time.Time) int64 {
+	t.Helper()
+	claimed, id, err := st.ClaimNotificationID(t.Context(), claim, now)
+	if err != nil {
+		t.Fatalf("ClaimNotificationID: %v", err)
+	}
+	if !claimed {
+		t.Fatalf("ClaimNotificationID(%q) did not create a pending row", claim.DedupeKey)
+	}
+	return id
+}
+
+func expandTestNotification(t *testing.T, service *Service, notification model.Notification) {
+	t.Helper()
+	if err := service.expandNotification(t.Context(), notification); err != nil {
+		t.Fatalf("expandNotification: %v", err)
+	}
+}
+
+func deliverTestNotification(t *testing.T, service *Service, notification model.Notification) {
+	t.Helper()
+	expandTestNotification(t, service, notification)
+	service.retryDue(t.Context())
 }
 
 func TestTelegramTestAndDispatchDedupe(t *testing.T) {
@@ -101,7 +122,7 @@ func TestTelegramTestAndDispatchDedupe(t *testing.T) {
 	}))
 	defer telegram.Close()
 	service.telegramBaseURL = telegram.URL
-	channel := createTestChannel(t, service, st, "Telegram main", model.NotificationChannelTelegram, "111,222", "", "token", true)
+	channel := createTestChannel(t, st, "Telegram main", model.NotificationChannelTelegram, "111,222", "", "token", true)
 
 	if err := service.Test(t.Context(), channel.ID); err != nil {
 		t.Fatalf("Telegram Test: %v", err)
@@ -122,8 +143,8 @@ func TestTelegramTestAndDispatchDedupe(t *testing.T) {
 		Message:       "connection refused",
 		OccurredAt:    time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification, false)
-	service.dispatch(t.Context(), notification, false)
+	deliverTestNotification(t, service, notification)
+	deliverTestNotification(t, service, notification)
 	if telegramHits.Load() != 4 {
 		t.Fatalf("telegram hits after two dispatches = %d, want 4 (2 chats once)", telegramHits.Load())
 	}
@@ -132,7 +153,7 @@ func TestTelegramTestAndDispatchDedupe(t *testing.T) {
 		t.Fatalf("notification logs=%+v err=%v", logs, err)
 	}
 	for _, entry := range logs {
-		if entry.ChannelName != channel.Name || entry.ChannelID != channel.ID {
+		if entry.ChannelName != channel.Name || entry.ChannelID != channel.ID || entry.Status != "sent" {
 			t.Fatalf("log channel = %+v", entry)
 		}
 	}
@@ -157,14 +178,14 @@ func TestChannelLanguageControlsRenderedMessage(t *testing.T) {
 	zhServer := newServer()
 	defer zhServer.Close()
 
-	enChannel := createTestChannel(t, service, st, "English hook", model.NotificationChannelWebhook, "", enServer.URL, "", true)
+	enChannel := createTestChannel(t, st, "English hook", model.NotificationChannelWebhook, "", enServer.URL, "", true)
 	enChannel.Language = model.NotificationLanguageEN
-	if err := st.UpdateNotificationChannel(t.Context(), enChannel, time.Now().UTC()); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), enChannel, nil, time.Now().UTC()); err != nil {
 		t.Fatalf("UpdateNotificationChannel en: %v", err)
 	}
-	zhChannel := createTestChannel(t, service, st, "Chinese hook", model.NotificationChannelWebhook, "", zhServer.URL, "", true)
+	zhChannel := createTestChannel(t, st, "Chinese hook", model.NotificationChannelWebhook, "", zhServer.URL, "", true)
 	zhChannel.Language = model.NotificationLanguageZH
-	if err := st.UpdateNotificationChannel(t.Context(), zhChannel, time.Now().UTC()); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), zhChannel, nil, time.Now().UTC()); err != nil {
 		t.Fatalf("UpdateNotificationChannel zh: %v", err)
 	}
 
@@ -180,7 +201,7 @@ func TestChannelLanguageControlsRenderedMessage(t *testing.T) {
 		Message:       "connection refused",
 		OccurredAt:    time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification, false)
+	deliverTestNotification(t, service, notification)
 
 	var english, chinese string
 	for i := 0; i < 2; i++ {
@@ -196,9 +217,9 @@ func TestChannelLanguageControlsRenderedMessage(t *testing.T) {
 		t.Fatalf("per-channel languages not applied: english=%q chinese=%q", english, chinese)
 	}
 
-	enTest := createTestChannel(t, service, st, "English test hook", model.NotificationChannelWebhook, "", enServer.URL, "", true)
+	enTest := createTestChannel(t, st, "English test hook", model.NotificationChannelWebhook, "", enServer.URL, "", true)
 	enTest.Language = model.NotificationLanguageEN
-	if err := st.UpdateNotificationChannel(t.Context(), enTest, time.Now().UTC()); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), enTest, nil, time.Now().UTC()); err != nil {
 		t.Fatalf("UpdateNotificationChannel en test: %v", err)
 	}
 	if err := service.Test(t.Context(), enTest.ID); err != nil {
@@ -232,7 +253,7 @@ func TestWebhookTestAndHMAC(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer webhook.Close()
-	channel := createTestChannel(t, service, st, "Hook", model.NotificationChannelWebhook, "", webhook.URL, secretValue, true)
+	channel := createTestChannel(t, st, "Hook", model.NotificationChannelWebhook, "", webhook.URL, secretValue, true)
 
 	if err := service.Test(t.Context(), channel.ID); err != nil {
 		t.Fatalf("Webhook Test: %v", err)
@@ -248,16 +269,16 @@ func TestWebhookTestAndHMAC(t *testing.T) {
 		Status: model.StatusWarning, OccurredAt: time.Now().UTC(),
 		Cert: &model.CertificateInfo{Fingerprint: "fp", Issuer: "Test CA", NotAfter: time.Now().Add(10 * 24 * time.Hour)},
 	}
-	service.dispatch(t.Context(), notification, false)
-	service.dispatch(t.Context(), notification, false)
+	deliverTestNotification(t, service, notification)
+	deliverTestNotification(t, service, notification)
 	if hits.Load() != 2 {
 		t.Fatalf("webhook hits after dedupe = %d, want 2", hits.Load())
 	}
 }
 
 func TestChannelSecretEncrypted(t *testing.T) {
-	service, st := testNotifyService(t)
-	channel := createTestChannel(t, service, st, "Secret", model.NotificationChannelWebhook, "", "https://example.com/hook", "webhook-secret", true)
+	_, st := testNotifyService(t)
+	channel := createTestChannel(t, st, "Secret", model.NotificationChannelWebhook, "", "https://example.com/hook", "webhook-secret", true)
 	if channel.SecretEnc == "" || channel.SecretEnc == "webhook-secret" {
 		t.Fatal("channel secret was stored in plaintext")
 	}
@@ -265,9 +286,44 @@ func TestChannelSecretEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NotificationChannelByID: %v", err)
 	}
-	plain, err := service.cipher.Decrypt(loaded.SecretEnc)
+	plain, err := st.NotificationChannelSecret(loaded)
 	if err != nil || plain != "webhook-secret" {
-		t.Fatalf("decrypted secret=%q err=%v", plain, err)
+		t.Fatalf("stored secret=%q err=%v", plain, err)
+	}
+	if err := st.UpdateNotificationChannel(t.Context(), loaded, nil, time.Now().UTC()); err != nil {
+		t.Fatalf("UpdateNotificationChannel keep secret: %v", err)
+	}
+	kept, err := st.NotificationChannelByID(t.Context(), channel.ID)
+	if err != nil {
+		t.Fatalf("NotificationChannelByID after keep: %v", err)
+	}
+	if plain, err := st.NotificationChannelSecret(kept); err != nil || plain != "webhook-secret" {
+		t.Fatalf("secret after nil update=%q err=%v", plain, err)
+	}
+	updatedSecret := "new-secret"
+	if err := st.UpdateNotificationChannel(t.Context(), kept, &updatedSecret, time.Now().UTC()); err != nil {
+		t.Fatalf("UpdateNotificationChannel replace secret: %v", err)
+	}
+	replaced, err := st.NotificationChannelByID(t.Context(), channel.ID)
+	if err != nil {
+		t.Fatalf("NotificationChannelByID after replace: %v", err)
+	}
+	if plain, err := st.NotificationChannelSecret(replaced); err != nil || plain != "new-secret" {
+		t.Fatalf("secret after replace=%q err=%v", plain, err)
+	}
+	clearedSecret := ""
+	if err := st.UpdateNotificationChannel(t.Context(), replaced, &clearedSecret, time.Now().UTC()); err != nil {
+		t.Fatalf("UpdateNotificationChannel clear secret: %v", err)
+	}
+	cleared, err := st.NotificationChannelByID(t.Context(), channel.ID)
+	if err != nil {
+		t.Fatalf("NotificationChannelByID after clear: %v", err)
+	}
+	if cleared.SecretEnc != "" {
+		t.Fatalf("cleared channel secret_enc = %q, want empty", cleared.SecretEnc)
+	}
+	if plain, err := st.NotificationChannelSecret(cleared); err != nil || plain != "" {
+		t.Fatalf("secret after clear=%q err=%v", plain, err)
 	}
 }
 
@@ -284,7 +340,7 @@ func TestWebhookDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer redirect.Close()
 
-	channel := createTestChannel(t, service, st, "Redirect", model.NotificationChannelWebhook, "", redirect.URL, "", true)
+	channel := createTestChannel(t, st, "Redirect", model.NotificationChannelWebhook, "", redirect.URL, "", true)
 	if err := service.sendWebhookBody(t.Context(), channel, []byte(`{"event":"test"}`)); err == nil {
 		t.Fatal("redirect response was treated as success")
 	}
@@ -331,9 +387,13 @@ func TestRecoveryDoesNotBlockNewNotifications(t *testing.T) {
 	}))
 
 	now := time.Now().UTC()
-	channel := createTestChannel(t, service, st, "Recovery hook", model.NotificationChannelWebhook, "", webhook.URL, "", true)
+	channel := createTestChannel(t, st, "Recovery hook", model.NotificationChannelWebhook, "", webhook.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	if ok, _, err := st.ClaimNotificationID(t.Context(), "recovery-slow", string(channel.Type), channel.ID, channel.Name, channel.WebhookRetryTarget(), "slow recovery", "Example site", now); err != nil || !ok {
+	if ok, _, err := st.ClaimNotificationID(t.Context(), store.NotificationClaim{
+		DedupeKey: "recovery-slow", Kind: string(model.EventWarnCert), MonitorID: monitorID,
+		Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+		MonitorName: "Example site", Target: channel.WebhookRetryTarget(), Payload: "slow recovery",
+	}, now); err != nil || !ok {
 		t.Fatalf("ClaimNotification: ok=%v err=%v", ok, err)
 	}
 

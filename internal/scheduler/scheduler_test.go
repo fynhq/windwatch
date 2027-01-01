@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,6 +31,19 @@ func schedulerTestMonitor(url string) model.Monitor {
 		NotifyEnabled:    true,
 		Enabled:          false,
 	}
+}
+
+func testSchedulerCipher(t *testing.T) *secret.Cipher {
+	t.Helper()
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	cipher, err := secret.NewCipher(key)
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	return cipher
 }
 
 func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
@@ -73,7 +87,7 @@ func TestCheckNowRejectsInactiveMonitor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := s.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -113,7 +127,7 @@ func TestCheckNowUsesRunnerContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := s.Start(ctx); err != nil {
@@ -251,7 +265,7 @@ func TestAuxiliaryWarnings(t *testing.T) {
 		t.Fatalf("CreateMonitor: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, logger)
 	result := model.CheckResult{
 		Success:     true,
 		Certificate: &model.CertificateInfo{NotAfter: time.Now().Add(10 * 24 * time.Hour)},
@@ -274,6 +288,8 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
+	cipher := testSchedulerCipher(t)
+	st.SetCipher(cipher)
 	now := time.Now().UTC()
 	push := model.Monitor{
 		Name:             "Push",
@@ -284,24 +300,25 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 		RecoverThreshold: 1,
 		Enabled:          true,
 	}
-	id, err := st.CreateMonitorWithPushToken(t.Context(), push, now, "hash", "enc")
+	const pushToken = "push-token-plaintext"
+	id, err := st.CreateMonitorWithPushToken(t.Context(), push, pushToken, now)
 	if err != nil {
 		t.Fatalf("CreateMonitorWithPushToken: %v", err)
 	}
 	push.ID = id
-	if err := st.RecordHeartbeatByTokenHash(t.Context(), "hash", now); err != nil {
+	if err := st.RecordHeartbeatByTokenHash(t.Context(), secret.HashToken(pushToken), now); err != nil {
 		t.Fatalf("RecordHeartbeat: %v", err)
 	}
+	storedToken, err := st.PushTokenByHash(t.Context(), secret.HashToken(pushToken))
+	if err != nil || storedToken.MonitorID != id {
+		t.Fatalf("PushTokenByHash=%+v err=%v", storedToken, err)
+	}
+	plainToken, err := st.PushTokenPlaintext(t.Context(), id)
+	if err != nil || plainToken != pushToken {
+		t.Fatalf("PushTokenPlaintext=%q err=%v", plainToken, err)
+	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i)
-	}
-	cipher, err := secret.NewCipher(key)
-	if err != nil {
-		t.Fatalf("NewCipher: %v", err)
-	}
-	s := NewWithDependencies(st, checker.NewRegistry(), cipher, nil, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, logger)
 	s.now = func() time.Time { return now.Add(5 * time.Second) }
 	pushConfig, err := st.MonitorConfigByID(t.Context(), id)
 	if err != nil {
@@ -317,19 +334,38 @@ func TestPushOutcomeAndProxyResolution(t *testing.T) {
 		t.Fatal("push outcome was not enqueued")
 	}
 
-	encrypted, err := cipher.Encrypt("password")
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
 	proxyID, err := st.CreateProxy(t.Context(), model.Proxy{
-		Name: "proxy", Type: model.ProxyHTTP, Address: "127.0.0.1:7890", Username: "", PasswordEnc: encrypted,
-	}, now)
+		Name: "proxy", Type: model.ProxyHTTP, Address: "127.0.0.1:7890", Username: "",
+	}, "password", now)
 	if err != nil {
 		t.Fatalf("CreateProxy: %v", err)
+	}
+	storedProxy, err := st.ProxyByID(t.Context(), proxyID)
+	if err != nil || !strings.HasPrefix(storedProxy.PasswordEnc, "v3:") {
+		t.Fatalf("proxy password was not sealed as v3: %+v err=%v", storedProxy, err)
+	}
+	if opened, err := cipher.Open(secret.StorageProxyPassword, proxyID, storedProxy.PasswordEnc); err != nil || opened != "password" {
+		t.Fatalf("Open proxy password=%q err=%v", opened, err)
 	}
 	config, err := s.resolveProxy(t.Context(), proxyID)
 	if err != nil || config.Password != "password" {
 		t.Fatalf("resolveProxy=%+v err=%v", config, err)
+	}
+	newPassword := "rotated-password"
+	storedProxy.Address = "127.0.0.1:7891"
+	if err := st.UpdateProxy(t.Context(), storedProxy, &newPassword, now.Add(time.Minute)); err != nil {
+		t.Fatalf("UpdateProxy: %v", err)
+	}
+	updatedProxy, err := st.ProxyByID(t.Context(), proxyID)
+	if err != nil || !strings.HasPrefix(updatedProxy.PasswordEnc, "v3:") {
+		t.Fatalf("updated proxy password was not sealed as v3: %+v err=%v", updatedProxy, err)
+	}
+	if opened, err := cipher.Open(secret.StorageProxyPassword, proxyID, updatedProxy.PasswordEnc); err != nil || opened != newPassword {
+		t.Fatalf("Open updated proxy password=%q err=%v", opened, err)
+	}
+	config, err = s.resolveProxy(t.Context(), proxyID)
+	if err != nil || config.Password != newPassword || config.Address != "127.0.0.1:7891" {
+		t.Fatalf("resolveProxy after update=%+v err=%v", config, err)
 	}
 }
 
@@ -363,7 +399,7 @@ func TestSchedulerManualCheckPersistsResults(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := NewWithDependencies(st, checker.NewRegistry(), nil, nil, logger)
+	s := NewWithDependencies(st, checker.NewRegistry(), nil, logger)
 	s.initialDelay = func(time.Duration) time.Duration { return time.Hour }
 	s.nextDelay = func(d time.Duration) time.Duration { return d }
 	s.recheckDelay = 0

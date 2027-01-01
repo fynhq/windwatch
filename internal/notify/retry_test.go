@@ -65,26 +65,28 @@ func TestAttemptEntryRejectsChangedChannelType(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "Switchable", model.NotificationChannelTelegram, "123", "", "token", true)
+	channel := createTestChannel(t, st, "Switchable", model.NotificationChannelTelegram, "123", "", "token", true)
+	monitorID := createTestMonitor(t, st, channel.ID)
 	now := time.Now().UTC()
-	claimed, id, err := st.ClaimNotificationID(t.Context(), "down:type-change:1", "telegram", channel.ID, channel.Name, "123", "old telegram text", "Example", now)
-	if err != nil || !claimed {
-		t.Fatalf("ClaimNotificationID claimed=%v id=%d err=%v", claimed, id, err)
-	}
+	id := claimNotification(t, st, store.NotificationClaim{
+		DedupeKey: "down:type-change:1", Kind: string(model.EventDown), MonitorID: monitorID,
+		Channel: "telegram", ChannelID: channel.ID, ChannelName: channel.Name,
+		MonitorName: "Example", Target: "123", Payload: "old telegram text",
+	}, now)
 	entry := model.NotificationLog{
-		ID: id, DedupeKey: "down:type-change:1", Channel: "telegram", ChannelID: channel.ID,
-		ChannelName: channel.Name, MonitorName: "Example", Target: "123",
+		ID: id, DedupeKey: "down:type-change:1", Kind: string(model.EventDown), MonitorID: monitorID,
+		Channel: "telegram", ChannelID: channel.ID, ChannelName: channel.Name, MonitorName: "Example", Target: "123",
 		Status: "pending", Payload: "old telegram text", CreatedAt: now,
 	}
 	channel.Type = model.NotificationChannelWebhook
 	channel.WebhookURL = server.URL
 	channel.WebhookFormat = model.WebhookFormatGeneric
 	channel.TelegramChatIDs = ""
-	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(time.Minute)); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), channel, nil, now.Add(time.Minute)); err != nil {
 		t.Fatalf("UpdateNotificationChannel: %v", err)
 	}
 
-	err = service.attemptEntry(t.Context(), entry)
+	err := service.attemptEntry(t.Context(), entry)
 	if err == nil || !strings.Contains(err.Error(), "channel type changed") {
 		t.Fatalf("attemptEntry error = %v, want channel type change", err)
 	}
@@ -107,7 +109,7 @@ func TestAttemptEntryRejectsChangedWebhookTarget(t *testing.T) {
 	}))
 	defer newServer.Close()
 
-	channel := createTestChannel(t, service, st, "Moveable hook", model.NotificationChannelWebhook, "", oldServer.URL, "", true)
+	channel := createTestChannel(t, st, "Moveable hook", model.NotificationChannelWebhook, "", oldServer.URL, "", true)
 	now := time.Now().UTC()
 	entry := model.NotificationLog{
 		DedupeKey: "down:target-change:1", Channel: string(channel.Type), ChannelID: channel.ID,
@@ -116,7 +118,7 @@ func TestAttemptEntryRejectsChangedWebhookTarget(t *testing.T) {
 	}
 
 	channel.WebhookURL = newServer.URL
-	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(time.Minute)); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), channel, nil, now.Add(time.Minute)); err != nil {
 		t.Fatalf("UpdateNotificationChannel: %v", err)
 	}
 	err := service.attemptEntry(t.Context(), entry)
@@ -129,7 +131,7 @@ func TestAttemptEntryRejectsChangedWebhookTarget(t *testing.T) {
 
 	channel.WebhookURL = oldServer.URL
 	channel.WebhookFormat = model.WebhookFormatDingTalk
-	if err := st.UpdateNotificationChannel(t.Context(), channel, now.Add(2*time.Minute)); err != nil {
+	if err := st.UpdateNotificationChannel(t.Context(), channel, nil, now.Add(2*time.Minute)); err != nil {
 		t.Fatalf("UpdateNotificationChannel format: %v", err)
 	}
 	if err := service.attemptEntry(t.Context(), entry); err == nil || !strings.Contains(err.Error(), "webhook target") {
@@ -152,12 +154,17 @@ func TestRetryDueSendsDifferentTargetsConcurrently(t *testing.T) {
 	defer server.Close()
 
 	now := time.Now().UTC()
-	for i := 0; i < 2; i++ {
-		channel := createTestChannel(t, service, st, fmt.Sprintf("Concurrent %d", i), model.NotificationChannelWebhook, "", server.URL, "", true)
-		claimed, _, err := st.ClaimNotificationID(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.Name, channel.WebhookRetryTarget(), `{"event":"down"}`, "Example", now)
-		if err != nil || !claimed {
-			t.Fatalf("ClaimNotificationID claimed=%v err=%v", claimed, err)
-		}
+	channels := make([]model.NotificationChannel, 2)
+	for i := range channels {
+		channels[i] = createTestChannel(t, st, fmt.Sprintf("Concurrent %d", i), model.NotificationChannelWebhook, "", server.URL, "", true)
+	}
+	monitorID := createTestMonitor(t, st, channels[0].ID, channels[1].ID)
+	for i, channel := range channels {
+		claimNotification(t, st, store.NotificationClaim{
+			DedupeKey: fmt.Sprintf("concurrent:%d", i), Kind: string(model.EventDown), MonitorID: monitorID,
+			Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: "Example", Target: channel.WebhookRetryTarget(), Payload: `{"event":"down"}`,
+		}, now)
 		if err := st.DeferNotification(t.Context(), fmt.Sprintf("concurrent:%d", i), string(channel.Type), channel.ID, channel.WebhookRetryTarget(), now); err != nil {
 			t.Fatalf("DeferNotification: %v", err)
 		}
@@ -197,7 +204,7 @@ func TestFailedNotificationIsScheduledAndRetried(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "Retry hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	channel := createTestChannel(t, st, "Retry hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
 	notification := model.Notification{
 		Key:           fmt.Sprintf("down:%d:100", monitorID),
@@ -210,7 +217,7 @@ func TestFailedNotificationIsScheduledAndRetried(t *testing.T) {
 		Message:       "connection refused",
 		OccurredAt:    time.Now().UTC(),
 	}
-	service.dispatch(t.Context(), notification, false)
+	deliverTestNotification(t, service, notification)
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {
@@ -258,7 +265,7 @@ func TestFailedDownRetainsOrderBeforeUp(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "Ordering hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	channel := createTestChannel(t, st, "Ordering hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
 	now := time.Now().UTC()
 	down := model.Notification{
@@ -271,8 +278,8 @@ func TestFailedDownRetainsOrderBeforeUp(t *testing.T) {
 		MonitorName: "Example", MonitorTarget: "https://example.com", MonitorType: model.MonitorTypeHTTP,
 		Status: model.StatusUp, OccurredAt: now, Downtime: time.Minute, DowntimeStart: now.Add(-time.Minute), DowntimeCycles: 1,
 	}
-	service.dispatch(t.Context(), down, false)
-	service.dispatch(t.Context(), up, false)
+	deliverTestNotification(t, service, down)
+	expandTestNotification(t, service, up)
 
 	mu.Lock()
 	sent := append([]string(nil), events...)
@@ -281,8 +288,8 @@ func TestFailedDownRetainsOrderBeforeUp(t *testing.T) {
 		t.Fatalf("events before retry = %v, want [down]", sent)
 	}
 	upEntry := notificationByKey(t, st, up.Key)
-	if upEntry.Status != "pending" {
-		t.Fatalf("up status before retry = %q, want pending", upEntry.Status)
+	if upEntry.Status != "pending" || upEntry.Attempts != 0 {
+		t.Fatalf("up entry before retry = status %q attempts %d, want pending with no attempt", upEntry.Status, upEntry.Attempts)
 	}
 
 	failDown.Store(false)
@@ -313,9 +320,9 @@ func TestNotificationRetryStopsAtAttemptLimit(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "Limit hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	channel := createTestChannel(t, st, "Limit hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()), false)
+	deliverTestNotification(t, service, notificationForMonitor(monitorID, time.Now().UTC()))
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {
@@ -344,9 +351,9 @@ func TestPermanentNotificationFailureIsNotRetried(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "Permanent hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	channel := createTestChannel(t, st, "Permanent hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()), false)
+	deliverTestNotification(t, service, notificationForMonitor(monitorID, time.Now().UTC()))
 
 	entry := latestNotification(t, st)
 	if entry.Status != "failed" || entry.Attempts != 1 {
@@ -354,6 +361,10 @@ func TestPermanentNotificationFailureIsNotRetried(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("permanent failure hits = %d, want 1", hits.Load())
+	}
+	service.retryDue(t.Context())
+	if hits.Load() != 1 {
+		t.Fatalf("permanent failure was retried: hits = %d", hits.Load())
 	}
 }
 
@@ -365,9 +376,9 @@ func TestRetryAfterSchedulesNotificationBackoff(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "RetryAfter hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	channel := createTestChannel(t, st, "RetryAfter hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
-	service.dispatch(t.Context(), notificationForMonitor(monitorID, time.Now().UTC()), false)
+	deliverTestNotification(t, service, notificationForMonitor(monitorID, time.Now().UTC()))
 
 	entry := latestNotification(t, st)
 	if entry.Status != "pending" || entry.Attempts != 1 {
@@ -389,16 +400,22 @@ func TestBlockedRetryYieldsBatchToDueRows(t *testing.T) {
 	}))
 	defer server.Close()
 
-	channel := createTestChannel(t, service, st, "Starvation hook", model.NotificationChannelWebhook, "", server.URL, "", true)
+	channel := createTestChannel(t, st, "Starvation hook", model.NotificationChannelWebhook, "", server.URL, "", true)
 	monitorID := createTestMonitor(t, st, channel.ID)
 	target := channel.WebhookRetryTarget()
 	claimedAt := time.Now().UTC().Add(-3 * time.Minute)
 	downKey := fmt.Sprintf("down:%d:100", monitorID)
 	upKey := fmt.Sprintf("up:%d:200", monitorID)
 	for _, key := range []string{downKey, upKey} {
-		if _, _, err := st.ClaimNotificationID(t.Context(), key, string(model.NotificationChannelWebhook), channel.ID, channel.Name, target, `{"event":"down"}`, "Example", claimedAt); err != nil {
-			t.Fatalf("ClaimNotificationID: %v", err)
+		kind := model.EventDown
+		if key == upKey {
+			kind = model.EventUp
 		}
+		claimNotification(t, st, store.NotificationClaim{
+			DedupeKey: key, Kind: string(kind), MonitorID: monitorID,
+			Channel: string(model.NotificationChannelWebhook), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: "Example", Target: target, Payload: `{"event":"` + string(kind) + `"}`,
+		}, claimedAt)
 	}
 
 	service.retryDue(t.Context())
@@ -412,6 +429,45 @@ func TestBlockedRetryYieldsBatchToDueRows(t *testing.T) {
 	}
 	if upEntry.Attempts != 0 {
 		t.Fatalf("deferring a blocked row must not count as a send attempt: %d", upEntry.Attempts)
+	}
+}
+
+func TestClaimNotificationSkipsDeletedOrMissingMonitor(t *testing.T) {
+	_, st := testNotifyService(t)
+	channel := createTestChannel(t, st, "Claim guard hook", model.NotificationChannelWebhook, "", "https://example.com/hook", "", true)
+	deletedMonitorID := createTestMonitor(t, st, channel.ID)
+	if err := st.DeleteMonitor(t.Context(), deletedMonitorID); err != nil {
+		t.Fatalf("DeleteMonitor: %v", err)
+	}
+	now := time.Now().UTC()
+	claims := []store.NotificationClaim{
+		{
+			DedupeKey: fmt.Sprintf("down:%d:100", deletedMonitorID), Kind: string(model.EventDown), MonitorID: deletedMonitorID,
+			Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: "Deleted", Target: channel.WebhookRetryTarget(), Payload: `{"event":"down"}`,
+		},
+		{
+			DedupeKey: "down:999999:100", Kind: string(model.EventDown), MonitorID: deletedMonitorID + 1000,
+			Channel: string(channel.Type), ChannelID: channel.ID, ChannelName: channel.Name,
+			MonitorName: "Missing", Target: channel.WebhookRetryTarget(), Payload: `{"event":"down"}`,
+		},
+	}
+	for _, claim := range claims {
+		claimed, id, err := st.ClaimNotificationID(t.Context(), claim, now)
+		if err != nil {
+			t.Fatalf("ClaimNotificationID(%q): %v", claim.DedupeKey, err)
+		}
+		if claimed || id != 0 {
+			t.Fatalf("ClaimNotificationID(%q) = claimed %v id %d, want skipped", claim.DedupeKey, claimed, id)
+		}
+	}
+	logs, err := st.RecentNotifications(t.Context(), 10)
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("notification logs=%+v err=%v", logs, err)
+	}
+	pending, err := st.PendingNotifications(t.Context(), 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending notifications=%+v err=%v", pending, err)
 	}
 }
 

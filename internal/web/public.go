@@ -53,15 +53,16 @@ func groupPublicMonitorOptions(translator *i18n.Translator, options []publicMoni
 }
 
 type publicMonitorRow struct {
-	Name        string
-	TypeLabel   string
-	StatusClass string
-	StatusLabel string
-	Uptime24    string
-	Uptime7d    string
-	Uptime30d   string
-	Uptime90d   string
-	History     []statusBar
+	Name           string
+	TypeLabel      string
+	StatusClass    string
+	StatusLabel    string
+	Uptime24       string
+	Uptime7d       string
+	Uptime30d      string
+	Uptime90d      string
+	History        []statusBar
+	HistorySummary string
 }
 
 type publicStatusPage struct {
@@ -254,6 +255,23 @@ func publicOverall(total, up, warning, down, pending, paused int) (string, strin
 	}
 }
 
+func summarizePublicHistory(translator *i18n.Translator, bars []statusBar) string {
+	var upDays, mixedDays, downDays, emptyDays int
+	for _, bar := range bars {
+		switch bar.Class {
+		case "bar-up":
+			upDays++
+		case "bar-mixed":
+			mixedDays++
+		case "bar-down":
+			downDays++
+		default:
+			emptyDays++
+		}
+	}
+	return translator.Tf("public.historySummary", upDays, mixedDays, downDays, emptyDays)
+}
+
 func buildPublicHistoryBars(translator *i18n.Translator, buckets []model.HourBucket, end time.Time, days int, location *time.Location) []statusBar {
 	if days <= 0 {
 		return nil
@@ -311,7 +329,7 @@ func uniquePositiveIDs(ids []int64) []int64 {
 func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.statusLimiter.allow(s.clientKey(r), s.now()) {
 		w.Header().Set("Retry-After", "60")
-		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		http.Error(w, s.translator(r).T("error.tooManyRequests"), http.StatusTooManyRequests)
 		return
 	}
 	values, settingsVersion, err := s.settingsSnapshot(r.Context())
@@ -375,16 +393,18 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		default:
 			pendingCount++
 		}
+		bars := buildPublicHistoryBars(data.I18n, history[monitor.ID], today, 90, location)
 		rows = append(rows, publicMonitorRow{
-			Name:        monitor.Name,
-			TypeLabel:   monitorTypeLabel(data.I18n, monitor.Type),
-			StatusClass: statusClass(monitor.Enabled, monitor.State.Status),
-			StatusLabel: label,
-			Uptime24:    formatPercent(stats24.Up+stats24.Warning, stats24.Total),
-			Uptime7d:    formatPercent(stats7d.Up+stats7d.Warning, stats7d.Total),
-			Uptime30d:   formatPercent(stats30.Up+stats30.Warning, stats30.Total),
-			Uptime90d:   formatPercent(stats90.Up+stats90.Warning, stats90.Total),
-			History:     buildPublicHistoryBars(data.I18n, history[monitor.ID], today, 90, location),
+			Name:           monitor.Name,
+			TypeLabel:      monitorTypeLabel(data.I18n, monitor.Type),
+			StatusClass:    statusClass(monitor.Enabled, monitor.State.Status),
+			StatusLabel:    label,
+			Uptime24:       formatPercent(stats24.Up+stats24.Warning, stats24.Total),
+			Uptime7d:       formatPercent(stats7d.Up+stats7d.Warning, stats7d.Total),
+			Uptime30d:      formatPercent(stats30.Up+stats30.Warning, stats30.Total),
+			Uptime90d:      formatPercent(stats90.Up+stats90.Warning, stats90.Total),
+			History:        bars,
+			HistorySummary: summarizePublicHistory(data.I18n, bars),
 		})
 	}
 

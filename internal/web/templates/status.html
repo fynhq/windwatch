@@ -59,6 +59,7 @@
       <div class="bars public-history-bars" aria-hidden="true">
         {{range .History}}<span class="{{.Class}}" title="{{.Title}}"></span>{{end}}
       </div>
+      <p class="visually-hidden">{{.HistorySummary}}</p>
     </div>
     {{end}}
   </article>

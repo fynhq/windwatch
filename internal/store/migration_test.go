@@ -28,6 +28,54 @@ func expectedMigrationCount(t *testing.T) int {
 	return count
 }
 
+func assertNotifyLogContextSchema(t *testing.T, st *Store) {
+	t.Helper()
+	ctx := t.Context()
+	var columns int
+	if err := st.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM pragma_table_info('notify_log') WHERE name IN ('monitor_id', 'kind')
+	`).Scan(&columns); err != nil {
+		t.Fatalf("check notify_log context columns: %v", err)
+	}
+	if columns != 2 {
+		t.Fatalf("notify_log context columns = %d, want 2", columns)
+	}
+	var indexCount int
+	if err := st.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'notify_log_state_order'
+	`).Scan(&indexCount); err != nil {
+		t.Fatalf("check notify_log_state_order index: %v", err)
+	}
+	if indexCount != 1 {
+		t.Fatalf("notify_log_state_order indexes = %d, want 1", indexCount)
+	}
+	rows, err := st.db.QueryContext(ctx, `
+		SELECT name FROM pragma_index_info('notify_log_state_order') ORDER BY seqno
+	`)
+	if err != nil {
+		t.Fatalf("read notify_log_state_order columns: %v", err)
+	}
+	var indexColumns []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatalf("scan notify_log_state_order column: %v", err)
+		}
+		indexColumns = append(indexColumns, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("iterate notify_log_state_order columns: %v", err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("close notify_log_state_order columns: %v", err)
+	}
+	if got, want := strings.Join(indexColumns, ","), "monitor_id,status,channel_id,target,id"; got != want {
+		t.Fatalf("notify_log_state_order columns = %q, want %q", got, want)
+	}
+}
+
 func TestMigrateFreshDatabase(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(filepath.Join(t.TempDir(), "fresh.db"))
@@ -129,6 +177,7 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	if retryColumns != 2 {
 		t.Fatalf("notify_log retry columns = %d, want 2", retryColumns)
 	}
+	assertNotifyLogContextSchema(t, st)
 
 	var warningContextColumns int
 	if err := st.db.QueryRowContext(ctx, `
@@ -150,23 +199,24 @@ func TestMigrateFreshDatabase(t *testing.T) {
 		t.Fatalf("monitors config_revision columns = %d, want 1", configRevisionColumns)
 	}
 
+	setTestCipher(t, st)
 	now := time.Now().UTC()
 	firstProxy, err := st.CreateProxy(ctx, model.Proxy{
 		Name: "Office", Type: model.ProxyHTTP, Address: "127.0.0.1:7890",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateProxy: %v", err)
 	}
 	if _, err := st.CreateProxy(ctx, model.Proxy{
 		Name: "office", Type: model.ProxyHTTP, Address: "127.0.0.1:7891",
-	}, now); !errors.Is(err, ErrProxyNameTaken) {
+	}, "", now); !errors.Is(err, ErrProxyNameTaken) {
 		t.Fatalf("duplicate proxy error = %v, want ErrProxyNameTaken", err)
 	}
 
 	channelID, err := st.CreateNotificationChannel(ctx, model.NotificationChannel{
 		Name: "Ops hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/hook",
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel: %v", err)
 	}
@@ -180,19 +230,19 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	if _, err := st.CreateNotificationChannel(ctx, model.NotificationChannel{
 		Name: "ops hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/other",
-	}, now); !errors.Is(err, ErrNotificationChannelNameTaken) {
+	}, "", now); !errors.Is(err, ErrNotificationChannelNameTaken) {
 		t.Fatalf("duplicate channel error = %v, want ErrNotificationChannelNameTaken", err)
 	}
 	if _, err := st.CreateNotificationChannel(ctx, model.NotificationChannel{
 		Name: "invalid hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/invalid", WebhookFormat: "slack",
-	}, now); !errors.Is(err, model.ErrChannelWebhookFormat) {
+	}, "", now); !errors.Is(err, model.ErrChannelWebhookFormat) {
 		t.Fatalf("invalid webhook format error = %v, want ErrChannelWebhookFormat", err)
 	}
 	dingID, err := st.CreateNotificationChannel(ctx, model.NotificationChannel{
 		Name: "DingTalk hook", Type: model.NotificationChannelWebhook, Enabled: true,
 		WebhookURL: "https://example.com/ding", WebhookFormat: model.WebhookFormatDingTalk,
-	}, now)
+	}, "", now)
 	if err != nil {
 		t.Fatalf("CreateNotificationChannel with format: %v", err)
 	}
@@ -310,11 +360,117 @@ func TestMigrateAddsNotificationRetryColumns(t *testing.T) {
 	if guardColumns != 2 {
 		t.Fatalf("upgraded guard columns = %d, want 2", guardColumns)
 	}
+	assertNotifyLogContextSchema(t, st)
 	var versions int
 	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&versions); err != nil {
 		t.Fatalf("count upgraded migrations: %v", err)
 	}
 	if versions != expectedMigrationCount(t) {
 		t.Fatalf("upgraded schema versions = %d, want %d", versions, expectedMigrationCount(t))
+	}
+}
+
+func TestMigrateAddsNotifyLogContextToSchemaEight(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "notify-log-context.db")
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open schema 8 database: %v", err)
+	}
+	for _, name := range []string{
+		"0001_init.sql",
+		"0002_notification_retry.sql",
+		"0003_cleanup_indexes.sql",
+		"0004_warning_context.sql",
+		"0005_notification_outbox.sql",
+		"0006_drop_domain_info.sql",
+		"0007_result_guards.sql",
+		"0008_outbox_monitor_order.sql",
+	} {
+		script, err := migrationFS.ReadFile("migrations/" + name)
+		if err != nil {
+			db.Close()
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if _, err := db.ExecContext(ctx, string(script)); err != nil {
+			db.Close()
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at_ms INTEGER NOT NULL)"); err != nil {
+		db.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	nowMS := time.Now().UTC().UnixMilli()
+	for version := 1; version <= 8; version++ {
+		if _, err := db.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)", version, nowMS); err != nil {
+			db.Close()
+			t.Fatalf("record migration %d: %v", version, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO notify_log (
+			dedupe_key, channel, channel_id, channel_name, monitor_name, target,
+			status, error, payload, created_at_ms, sent_at_ms, attempts, next_attempt_at_ms
+		) VALUES ('legacy-row', 'webhook', 1, 'Legacy hook', 'Legacy monitor', 'legacy-target',
+			'sent', '', '{}', 1000, 2000, 1, NULL)
+	`); err != nil {
+		db.Close()
+		t.Fatalf("seed legacy notify_log row: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close schema 8 database: %v", err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open upgraded database: %v", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate schema 8 database: %v", err)
+	}
+	assertNotifyLogContextSchema(t, st)
+
+	var monitorID int64
+	var kind, status string
+	if err := st.db.QueryRowContext(ctx, `
+		SELECT monitor_id, kind, status FROM notify_log WHERE dedupe_key = 'legacy-row'
+	`).Scan(&monitorID, &kind, &status); err != nil {
+		t.Fatalf("read upgraded legacy notify_log row: %v", err)
+	}
+	if monitorID != 0 || kind != "" || status != "sent" {
+		t.Fatalf("upgraded legacy row = monitor_id %d kind %q status %q, want 0, \"\", \"sent\"", monitorID, kind, status)
+	}
+
+	if _, err := st.db.ExecContext(ctx, `
+		INSERT INTO notify_log (dedupe_key, channel, target, status, created_at_ms)
+		VALUES ('post-migration-row', 'webhook', 'new-target', 'pending', 3000)
+	`); err != nil {
+		t.Fatalf("insert notify_log row with default context columns: %v", err)
+	}
+	if err := st.db.QueryRowContext(ctx, `
+		SELECT monitor_id, kind FROM notify_log WHERE dedupe_key = 'post-migration-row'
+	`).Scan(&monitorID, &kind); err != nil {
+		t.Fatalf("read default context columns: %v", err)
+	}
+	if monitorID != 0 || kind != "" {
+		t.Fatalf("default context columns = monitor_id %d kind %q, want 0, \"\"", monitorID, kind)
+	}
+
+	var versions int
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&versions); err != nil {
+		t.Fatalf("count upgraded migrations: %v", err)
+	}
+	if versions != expectedMigrationCount(t) {
+		t.Fatalf("upgraded schema versions = %d, want %d", versions, expectedMigrationCount(t))
+	}
+	var versionNine int
+	if err := st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = 9").Scan(&versionNine); err != nil {
+		t.Fatalf("check migration 0009 version: %v", err)
+	}
+	if versionNine != 1 {
+		t.Fatalf("migration 0009 records = %d, want 1", versionNine)
 	}
 }

@@ -28,17 +28,17 @@ func TestPurposeCipherBindsAssociatedData(t *testing.T) {
 	if _, err := c.DecryptWithPurpose("other-purpose", blob); err == nil {
 		t.Fatal("wrong purpose accepted")
 	}
-	if _, err := c.Decrypt(blob); err == nil {
+	if _, err := c.DecryptLegacyV1(blob); err == nil {
 		t.Fatal("legacy Decrypt accepted a purpose-bound blob")
 	}
-	legacy, err := c.Encrypt("legacy-value")
+	legacy, err := c.EncryptLegacyV1("legacy-value")
 	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
+		t.Fatalf("EncryptLegacyV1: %v", err)
 	}
 	if _, err := c.DecryptWithPurpose("proxy-form", legacy); err == nil {
 		t.Fatal("purpose decrypt accepted a legacy blob")
 	}
-	plain, err = c.Decrypt(legacy)
+	plain, err = c.DecryptLegacyV1(legacy)
 	if err != nil || plain != "legacy-value" {
 		t.Fatalf("legacy Decrypt = %q err=%v", plain, err)
 	}

@@ -114,18 +114,24 @@ func TestOpenAppliesConnectionPragmas(t *testing.T) {
 func TestDeleteNotificationsBefore(t *testing.T) {
 	st := newStoreTest(t)
 	now := time.Now().UTC()
-	if ok, _, err := st.ClaimNotificationID(t.Context(), "old-sent", "webhook", 1, "Old hook", "webhook", "old", "", now.Add(-2*time.Hour)); err != nil || !ok {
-		t.Fatalf("claim old sent: ok=%v err=%v", ok, err)
+	monitorID := createStoreHTTPMonitor(t, st, "Notification retention")
+	claim := func(key, payload string, at time.Time) {
+		t.Helper()
+		ok, _, err := st.ClaimNotificationID(t.Context(), NotificationClaim{
+			DedupeKey: key, Kind: model.NotificationKindDown, MonitorID: monitorID,
+			Channel: "webhook", ChannelID: 1, ChannelName: "Old hook",
+			MonitorName: "Notification retention", Target: "webhook", Payload: payload,
+		}, at)
+		if err != nil || !ok {
+			t.Fatalf("claim %s: ok=%v err=%v", key, ok, err)
+		}
 	}
+	claim("old-sent", "old", now.Add(-2*time.Hour))
 	if err := st.CompleteNotification(t.Context(), "old-sent", "webhook", 1, "webhook", "sent", "", now.Add(-2*time.Hour)); err != nil {
 		t.Fatalf("complete old sent: %v", err)
 	}
-	if ok, _, err := st.ClaimNotificationID(t.Context(), "old-pending", "webhook", 1, "Old hook", "webhook", "pending", "", now.Add(-2*time.Hour)); err != nil || !ok {
-		t.Fatalf("claim old pending: ok=%v err=%v", ok, err)
-	}
-	if ok, _, err := st.ClaimNotificationID(t.Context(), "new-sent", "webhook", 1, "Old hook", "webhook", "new", "", now); err != nil || !ok {
-		t.Fatalf("claim new sent: ok=%v err=%v", ok, err)
-	}
+	claim("old-pending", "pending", now.Add(-2*time.Hour))
+	claim("new-sent", "new", now)
 	if err := st.CompleteNotification(t.Context(), "new-sent", "webhook", 1, "webhook", "sent", "", now); err != nil {
 		t.Fatalf("complete new sent: %v", err)
 	}
@@ -299,5 +305,153 @@ func TestUnreferencedCertificateCleanup(t *testing.T) {
 	}
 	if certCount != 0 {
 		t.Fatal("certificate was not cleaned up")
+	}
+}
+
+func TestClaimNotificationIDRequiresExistingMonitorAndPersistsContext(t *testing.T) {
+	st := newStoreTest(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	claim := NotificationClaim{
+		DedupeKey: model.StateNotificationKey(model.NotificationKindDown, 1, now),
+		Kind:      model.NotificationKindDown, MonitorID: 0,
+		Channel: "webhook", ChannelID: 1, ChannelName: "Hook",
+		MonitorName: "Monitor", Target: "target", Payload: "payload",
+	}
+	if ok, id, err := st.ClaimNotificationID(t.Context(), claim, now); err != nil || ok || id != 0 {
+		t.Fatalf("claim without monitor id: ok=%v id=%d err=%v", ok, id, err)
+	}
+	claim.MonitorID = 99999
+	if ok, id, err := st.ClaimNotificationID(t.Context(), claim, now); err != nil || ok || id != 0 {
+		t.Fatalf("claim for missing monitor: ok=%v id=%d err=%v", ok, id, err)
+	}
+	var count int
+	if err := st.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM notify_log").Scan(&count); err != nil {
+		t.Fatalf("count notify_log: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("rejected claims inserted %d rows", count)
+	}
+
+	monitorID := createStoreHTTPMonitor(t, st, "Claim monitor")
+	claim.MonitorID = monitorID
+	claim.DedupeKey = model.StateNotificationKey(model.NotificationKindDown, monitorID, now)
+	ok, id, err := st.ClaimNotificationID(t.Context(), claim, now)
+	if err != nil || !ok || id <= 0 {
+		t.Fatalf("valid claim: ok=%v id=%d err=%v", ok, id, err)
+	}
+	if duplicate, duplicateID, err := st.ClaimNotificationID(t.Context(), claim, now); err != nil || duplicate || duplicateID != 0 {
+		t.Fatalf("duplicate claim: ok=%v id=%d err=%v", duplicate, duplicateID, err)
+	}
+	logs, err := st.PendingNotifications(t.Context(), 10)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("PendingNotifications = %+v err=%v", logs, err)
+	}
+	entry := logs[0]
+	if entry.ID != id || entry.DedupeKey != claim.DedupeKey ||
+		entry.Kind != model.NotificationKindDown || entry.MonitorID != monitorID ||
+		entry.Channel != "webhook" || entry.ChannelID != 1 || entry.Target != "target" {
+		t.Fatalf("stored notification log = %+v", entry)
+	}
+}
+
+func TestHasEarlierPendingStateNotificationStructuredKindsAndLegacyPrefix(t *testing.T) {
+	st := newStoreTest(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	monitorID := createStoreHTTPMonitor(t, st, "State ordering")
+	otherID := createStoreHTTPMonitor(t, st, "State ordering other")
+	const channelID int64 = 9
+	claim := func(key, kind, target string, targetMonitorID int64) int64 {
+		t.Helper()
+		ok, id, err := st.ClaimNotificationID(t.Context(), NotificationClaim{
+			DedupeKey: key, Kind: kind, MonitorID: targetMonitorID,
+			Channel: "webhook", ChannelID: channelID, ChannelName: "Hook",
+			MonitorName: "State ordering", Target: target, Payload: "payload",
+		}, now)
+		if err != nil || !ok || id <= 0 {
+			t.Fatalf("ClaimNotificationID(%q): ok=%v id=%d err=%v", key, ok, id, err)
+		}
+		return id
+	}
+
+	scenarios := []struct {
+		name string
+		kind string
+		want bool
+	}{
+		{"warn_cert", model.NotificationKindWarnCert, false},
+		{"warn_domain", model.NotificationKindWarnDomain, false},
+		{"remind_warning", model.NotificationKindRemindWarning, false},
+		{"down", model.NotificationKindDown, true},
+		{"up", model.NotificationKindUp, true},
+		{"remind_down", model.NotificationKindRemindDown, true},
+	}
+	for _, scenario := range scenarios {
+		target := "structured-" + scenario.name
+		claim(scenario.kind+":earlier:"+scenario.name, scenario.kind, target, monitorID)
+		laterID := claim("down:later:"+scenario.name, model.NotificationKindDown, target, monitorID)
+		older, err := st.HasEarlierPendingStateNotification(t.Context(), laterID, monitorID, channelID, target)
+		if err != nil || older != scenario.want {
+			t.Fatalf("%s earlier pending = %v err=%v, want %v", scenario.name, older, err, scenario.want)
+		}
+	}
+
+	sentTarget := "structured-sent"
+	const sentKey = "down:sent"
+	claim(sentKey, model.NotificationKindDown, sentTarget, monitorID)
+	if err := st.CompleteNotification(t.Context(), sentKey, "webhook", channelID, sentTarget, "sent", "", now); err != nil {
+		t.Fatalf("CompleteNotification: %v", err)
+	}
+	laterID := claim("up:after-sent", model.NotificationKindUp, sentTarget, monitorID)
+	if older, err := st.HasEarlierPendingStateNotification(t.Context(), laterID, monitorID, channelID, sentTarget); err != nil || older {
+		t.Fatalf("sent earlier notification blocked = %v err=%v, want false", older, err)
+	}
+
+	otherTarget := "structured-other-monitor"
+	claim("down:other-monitor", model.NotificationKindDown, otherTarget, otherID)
+	laterID = claim("down:after-other-monitor", model.NotificationKindDown, otherTarget, monitorID)
+	if older, err := st.HasEarlierPendingStateNotification(t.Context(), laterID, monitorID, channelID, otherTarget); err != nil || older {
+		t.Fatalf("other monitor notification blocked = %v err=%v, want false", older, err)
+	}
+
+	orderTarget := "structured-order"
+	firstID := claim("down:order-first", model.NotificationKindDown, orderTarget, monitorID)
+	secondID := claim("up:order-second", model.NotificationKindUp, orderTarget, monitorID)
+	if older, err := st.HasEarlierPendingStateNotification(t.Context(), firstID, monitorID, channelID, orderTarget); err != nil || older {
+		t.Fatalf("first ordered notification blocked = %v err=%v, want false", older, err)
+	}
+	if older, err := st.HasEarlierPendingStateNotification(t.Context(), secondID, monitorID, channelID, orderTarget); err != nil || !older {
+		t.Fatalf("second ordered notification blocked = %v err=%v, want true", older, err)
+	}
+
+	insertLegacy := func(key, target string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(t.Context(), `
+			INSERT INTO notify_log (
+				dedupe_key, channel, channel_id, channel_name, monitor_name, target, status, payload, created_at_ms
+			) VALUES (?, 'webhook', ?, 'Hook', 'State ordering', ?, 'pending', 'payload', ?)
+		`, key, channelID, target, now.UnixMilli()); err != nil {
+			t.Fatalf("insert legacy notification %q: %v", key, err)
+		}
+	}
+	legacyCases := []struct {
+		name string
+		key  string
+		want bool
+	}{
+		{"down", model.StateNotificationKey(model.NotificationKindDown, monitorID, now), true},
+		{"up", model.StateNotificationKey(model.NotificationKindUp, monitorID, now), true},
+		{"remind_down", model.StateNotificationKey(model.NotificationKindRemindDown, monitorID, now), true},
+		{"warn_cert", model.WarnCertNotificationKey(monitorID, "fp", 14, now), false},
+		{"remind_warning", model.WarningReminderKey(monitorID, "ctx", now, 1), false},
+		{"other", model.StateNotificationKey(model.NotificationKindDown, otherID, now), false},
+	}
+	for _, legacy := range legacyCases {
+		target := "legacy-" + legacy.name
+		insertLegacy(legacy.key, target)
+		laterID := claim("down:legacy-later:"+legacy.name, model.NotificationKindDown, target, monitorID)
+		older, err := st.HasEarlierPendingStateNotification(t.Context(), laterID, monitorID, channelID, target)
+		if err != nil || older != legacy.want {
+			t.Fatalf("legacy %s earlier pending = %v err=%v, want %v", legacy.name, older, err, legacy.want)
+		}
 	}
 }

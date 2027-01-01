@@ -17,7 +17,6 @@ const (
 
 func (s *Service) outboxLoop(ctx context.Context) {
 	lastCleanup := time.Time{}
-	s.processOutbox(ctx)
 	prune := func() {
 		if !lastCleanup.IsZero() && time.Since(lastCleanup) < time.Hour {
 			return
@@ -28,6 +27,7 @@ func (s *Service) outboxLoop(ctx context.Context) {
 		}
 	}
 	prune()
+	s.processOutbox(ctx)
 
 	ticker := time.NewTicker(outboxPollInterval)
 	defer ticker.Stop()
@@ -61,13 +61,20 @@ func (s *Service) processOutbox(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+			now := time.Now().UTC()
+			age := now.Sub(entry.CreatedAt)
+			if entry.Attempts >= outboxMaxAttempts || age >= outboxMaxAge {
+				s.log.Warn("notification outbox entry expired", "outbox_id", entry.ID, "dedupe_key", entry.DedupeKey, "attempts", entry.Attempts, "age", age.String())
+				s.deleteOutbox(ctx, entry.ID)
+				continue
+			}
 			var notification model.Notification
 			if err := json.Unmarshal([]byte(entry.Payload), &notification); err != nil {
 				s.log.Error("decode notification outbox", "outbox_id", entry.ID, "dedupe_key", entry.DedupeKey, "error", err)
 				s.deleteOutbox(ctx, entry.ID)
 				continue
 			}
-			if err := s.dispatch(ctx, notification, true); err != nil {
+			if err := s.expandNotification(ctx, notification); err != nil {
 				if ctx.Err() != nil {
 					return
 				}

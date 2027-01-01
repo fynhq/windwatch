@@ -272,21 +272,30 @@ func bodyContainsKeyword(body io.Reader, keyword string) (found, truncated bool,
 			return false, false, readErr
 		}
 		if n > 0 {
-			total += n
-			window := buf[:carry+n]
-			if bytes.Contains(window, needle) {
+			allowed := n
+			truncated := false
+			if remaining := maxKeywordBodyBytes - total; allowed > remaining {
+				allowed = remaining
+				truncated = true
+			}
+			windowLen := carry + allowed
+			if allowed > 0 && bytes.Contains(buf[:windowLen], needle) {
 				return true, false, nil
+			}
+			total += n
+			if truncated {
+				return false, true, nil
 			}
 			if carryLimit > 0 {
 				carry = carryLimit
-				if total < carry {
-					carry = total
+				if windowLen < carry {
+					carry = windowLen
 				}
-				copy(buf[:carry], window[len(window)-carry:])
+				copy(buf[:carry], buf[windowLen-carry:windowLen])
 			}
 		}
 		if readErr != nil {
-			return false, total > maxKeywordBodyBytes, nil
+			return false, false, nil
 		}
 	}
 }
