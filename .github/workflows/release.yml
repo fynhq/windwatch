@@ -341,6 +341,7 @@ jobs:
             key_before="$(sudo sha256sum "$data_dir/secret.key" | awk '{print $1}')"
             state_before="$(sudo sha256sum "$data_dir/secret.state" | awk '{print $1}')"
             docker restart "$name" >/dev/null
+            port="$(docker port "$name" 8080/tcp | head -n1 | awk -F: '{print $NF}')"
             ready=0
             for _ in $(seq 1 60); do
               if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null; then
