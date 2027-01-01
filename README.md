@@ -118,7 +118,7 @@ The sender worker attempts each pending delivery immediately; retryable failures
 
 ## Operations
 
-**Data and backup** — the data directory contains `windwatch.db` (with WAL and SHM files), `secret.key`, and daily logs under `logs/`. `secret.key` encrypts proxy passwords, Push tokens, and notification credentials; back it up with the database, because lost keys cannot be recovered. Stop WindWatch and copy the whole directory. Migrations run at startup; back up before upgrading, and automatic downgrades are not supported. Raw checks are kept for 7 days; 30-minute rollups, events, and delivery logs for 365 days.
+**Data and backup** — the data directory contains `windwatch.db` (with WAL and SHM files), `secret.key`, `secret.state`, and daily logs under `logs/`. `secret.key` encrypts proxy passwords, Push tokens, and notification credentials; back it up with the database and `secret.state`, because lost keys cannot be recovered and an old binary cannot read the upgraded secret envelopes. Stop WindWatch and copy the whole directory. Migrations run at startup; back up before upgrading, and rollback requires restoring the full backup. Raw checks are kept for 7 days; 30-minute rollups, events, and delivery logs for 365 days.
 
 **Timezone** — choose an IANA timezone under **Settings → General** (default `UTC`). It controls displayed timestamps, notifications, and daily chart boundaries; storage remains UTC.
 
@@ -272,7 +272,7 @@ WindWatch 在 `DOWN`、恢复和证书临期时通知。通知方式在**设置 
 
 ## 运维
 
-**数据与备份**：数据目录包含 `windwatch.db`（及 WAL、SHM 文件）、`secret.key` 和 `logs/` 下的每日日志。`secret.key` 加密代理密码、Push Token 和通知凭据，必须与数据库一起备份，丢失后无法恢复。停止 WindWatch 后复制整个目录；迁移在启动时执行，升级前先备份，不支持自动降级。原始检查保留 7 天，30 分钟聚合、事件和发送记录保留 365 天。
+**数据与备份**：数据目录包含 `windwatch.db`（及 WAL、SHM 文件）、`secret.key`、`secret.state` 和 `logs/` 下的每日日志。`secret.key` 加密代理密码、Push Token 和通知凭据，必须与数据库及 `secret.state` 一起备份；丢失密钥无法恢复，旧版本二进制也无法直接读取升级后的密文信封。停止 WindWatch 后复制整个目录；迁移在启动时执行，升级前先备份，回滚需恢复完整备份。原始检查保留 7 天，30 分钟聚合、事件和发送记录保留 365 天。
 
 **时区**：在**设置 → 常规**选择 IANA 时区（默认 `UTC`），控制界面时间、通知时间和日图边界；存储仍为 UTC。
 
