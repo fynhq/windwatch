@@ -311,7 +311,7 @@ func TestExpiredOutboxDoesNotExpandOrDeliver(t *testing.T) {
 	}
 }
 
-func TestOldestExpiredOutboxAllowsLaterStateExpansion(t *testing.T) {
+func TestOldestExpiredOutboxReleasesNextState(t *testing.T) {
 	service, st := testNotifyService(t)
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
