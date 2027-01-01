@@ -311,7 +311,7 @@ jobs:
             chmod 0777 "$data_dir"
             cleanup() {
               docker rm -f "$name" >/dev/null 2>&1 || true
-              rm -rf "$data_dir"
+              sudo rm -rf "$data_dir" >/dev/null 2>&1 || true
             }
             trap cleanup EXIT
             output="$(docker run --rm --platform "$platform" "$image" version)"
@@ -338,8 +338,8 @@ jobs:
             test -s "$data_dir/windwatch.db"
             test -s "$data_dir/secret.key"
             test -s "$data_dir/secret.state"
-            key_before="$(sha256sum "$data_dir/secret.key" | awk '{print $1}')"
-            state_before="$(sha256sum "$data_dir/secret.state" | awk '{print $1}')"
+            key_before="$(sudo sha256sum "$data_dir/secret.key" | awk '{print $1}')"
+            state_before="$(sudo sha256sum "$data_dir/secret.state" | awk '{print $1}')"
             docker restart "$name" >/dev/null
             ready=0
             for _ in $(seq 1 60); do
@@ -354,8 +354,8 @@ jobs:
               echo "::error::$platform container did not recover after restart"
               exit 1
             fi
-            key_after="$(sha256sum "$data_dir/secret.key" | awk '{print $1}')"
-            state_after="$(sha256sum "$data_dir/secret.state" | awk '{print $1}')"
+            key_after="$(sudo sha256sum "$data_dir/secret.key" | awk '{print $1}')"
+            state_after="$(sudo sha256sum "$data_dir/secret.state" | awk '{print $1}')"
             test "$key_before" = "$key_after"
             test "$state_before" = "$state_after"
             trap - EXIT
